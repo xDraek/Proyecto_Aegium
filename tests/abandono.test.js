@@ -128,3 +128,28 @@ test('la ciudad abandonada se guarda: al reiniciar el servidor sigue siendo mace
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('/abandonos dice el día y la hora en que la ciudad pasará a ser macedonia, la primera arriba', async () => {
+  process.env.ADMINS = 'Lucio';
+  const { world: W, players } = await makeWorld();
+  const [A, B, C] = players;
+  const wall = Date.now();
+  idle(W, B, ABANDON.warnDays + 2, wall);
+  idle(W, C, 5, wall);
+  W.checkAbandoned(undefined, wall); // a B le sale el aviso ahora
+  const out = W.adminEvent(A.userId, 'abandonos');
+  const first = out.rows[0];
+  assert.equal(first.city, 'Anibalpolis');
+  assert.ok(first.warned);
+  // 37 días sin entrar, pero una semana después del aviso, que acaba de salir
+  assert.equal(first.at, Math.max(B.state.lastSeen + ABANDON.abandonDays * DAY, wall + ABANDON.graceDays * DAY));
+  // Y es justo cuando ocurre
+  W.checkAbandoned(undefined, first.at - 60_000);
+  assert.ok(W.meta.abandoned?.[B.userId] == null, 'un minuto antes, aún no');
+  W.checkAbandoned(undefined, first.at + 60_000);
+  assert.ok(W.meta.abandoned?.[B.userId], 'un minuto después, ya es macedonia');
+  // A los que aún no han recibido el aviso se les cuenta desde que les llegará
+  const later = out.rows.find((r) => r.city === C.state.name || r.name === 'Pericles');
+  assert.ok(later && !later.warned && later.at === C.state.lastSeen + ABANDON.abandonDays * DAY);
+  assert.throws(() => W.adminEvent(B.userId, 'abandonos'), /moderadores/);
+});

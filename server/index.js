@@ -417,10 +417,13 @@ async function api(req, res, url) {
       else if (sub === 'rename') return send(res, 200, await world.renamePlayer(uid, body.name, body.next));
       else if (sub === 'founder') return send(res, 200, world.setFounderUntil(uid, Number(body.until)));
       else if (sub === 'maintenance') return send(res, 200, world.setMaintenance(uid, body.on === true, body.text));
-      else if (sub === 'event') return send(res, 200, { text: world.adminEvent(uid, String(body.kind ?? ''), String(body.arg ?? '').slice(0, 100)) });
+      else if (sub === 'event') {
+        const out = world.adminEvent(uid, String(body.kind ?? ''), String(body.arg ?? '').slice(0, 100));
+        return send(res, 200, typeof out === 'string' ? { text: out } : out);
+      }
       else if (sub === 'mail-all') {
-        // Un aviso por correo (la reapertura o su retraso): «prueba», solo al moderador; si no, a todas las cuentas
-        const kind = ['reapertura', 'retraso'].includes(body.kind) ? body.kind : 'reapertura';
+        // Un aviso por correo (el cierre, la reapertura o su retraso): «prueba», solo al moderador; si no, a todas las cuentas
+        const kind = ['reapertura', 'retraso', 'cierre'].includes(body.kind) ? body.kind : 'reapertura';
         const list = world.mailingList(uid, { test: body.test === true, kind });
         const link = publicUrl(req);
         let sent = 0;

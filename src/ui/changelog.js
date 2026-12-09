@@ -7,6 +7,24 @@ import { escapeHtml, resIcons } from './format.js';
 
 export const CHANGELOG = [
   {
+    id: '2026-12-09a',
+    date: '2026-12-09',
+    title: 'Cierre por mantenimiento el viernes 11',
+    items: [
+      '🛠️ Este <b>viernes, 11 de diciembre, a las 8:00</b> (hora peninsular española), Aegium cierra por mantenimiento para aplicar un <b>gran parche con muchas novedades</b>.',
+      '📅 Si todo va según lo previsto, el juego volverá a abrir el <b>lunes 21 de diciembre</b>. Os avisaremos de la hora exacta por correo.',
+      '🌱 <b>Habrá wipe</b>: el mundo empezará de cero. Tu ciudad, tus recursos, tropas, colonias, reliquias y tu puesto en la clasificación se reiniciarán. Tu cuenta se conserva: entrarás con el mismo nombre y fundarás tu ciudad en el mundo nuevo.',
+    ],
+    en: {
+      title: 'Maintenance closure on Friday the 11th',
+      items: [
+        '🛠️ This <b>Friday, 11 December, at 8:00</b> (Spanish mainland time), Aegium closes for maintenance to apply a <b>big patch with lots of new things</b>.',
+        '📅 If all goes to plan, the game will reopen on <b>Monday 21 December</b>. We’ll let you know the exact time by email.',
+        '🌱 <b>There will be a wipe</b>: the world will start from scratch. Your city, resources, troops, colonies, relics and ranking will be reset. Your account is kept: you’ll log in with the same name and found your city in the new world.',
+      ],
+    },
+  },
+  {
     id: '2026-11-21b',
     date: '2026-11-21',
     title: 'Tu emblema en las banderas',

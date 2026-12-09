@@ -42,6 +42,16 @@ export const EMAIL_RE = /^[^\s@<>()"',;]{1,64}@[^\s@<>()"',;]+\.[^\s@<>()"',;]{2
 const HOUR = 3_600_000;
 /** Primera letra en mayúscula (para «la Hidra» al empezar una frase). */
 const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * El cierre por mantenimiento programado: a esta hora (de verdad) el juego se cierra solo, una vez.
+ * Viernes 11 de diciembre de 2026, 8:00 en la España peninsular (en invierno, UTC+1).
+ */
+export const SCHEDULED_CLOSE = {
+  at: Date.parse('2026-12-11T08:00:00+01:00'),
+  text: 'Aegium está cerrado por mantenimiento para aplicar un gran parche con muchas novedades. Si todo va según lo previsto, volvemos el lunes 21 de diciembre. Habrá wipe: el mundo empezará de cero y tu cuenta se conserva.',
+  warning: '🛠️ Dentro de una hora, a las 8:00, Aegium cierra por mantenimiento para aplicar un gran parche. Si todo va según lo previsto, volvemos el lunes 21 de diciembre (con wipe).',
+};
 // Cuánto vale cada enlace o permiso que se manda por correo
 const TOKEN_HOURS = { registro: 24, correo: 24, clave: 1, permiso: 0.5 };
 const tokenHash = (token) => createHash('sha256').update(String(token)).digest('hex');
@@ -2360,7 +2370,31 @@ export class WorldServer {
     if (kind === 'horda') return this.#adminHorde(adminId, words.join(' '), now);
     if (kind === 'piratas' || kind === 'visitante') return this.#adminVisit(adminId, kind, words, now);
     if (kind === 'competicion') return this.#adminContest();
+    if (kind === 'abandonos') return this.abandonForecast();
     throw new UserError('Evento desconocido.');
+  }
+
+  /**
+   * «/abandonos»: las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con la
+   * fecha (de verdad, no de juego) en que ocurrirá según checkAbandoned: a los ABANDON.abandonDays
+   * días sin entrar y al menos ABANDON.graceDays después del aviso por correo (que sale a los
+   * ABANDON.warnDays). Los que están de vacaciones no cuentan.
+   */
+  abandonForecast(wall = Date.now(), limit = 15) {
+    const day = 86_400_000;
+    const rows = [];
+    for (const [uid, g] of this.games) {
+      const s = g.state;
+      const home = this.islands.get(s.home);
+      if (!home || home.type !== 'jugador' || s.vacation) continue;
+      const last = this.lastSeenOf(uid);
+      // (el aviso sale a los warnDays; si aún no ha salido, se cuenta desde cuando saldrá)
+      const warn = s.abandonWarn ?? last + ABANDON.warnDays * day;
+      const at = Math.max(last + ABANDON.abandonDays * day, warn + ABANDON.graceDays * day);
+      rows.push({ name: this.users.get(uid)?.username ?? '¿?', city: home.name, last, days: Math.floor((wall - last) / day), warned: !!s.abandonWarn, at });
+    }
+    rows.sort((a, b) => a.at - b.at);
+    return { text: rows.length ? `🏚️ La primera, ${rows[0].city} (${rows[0].name})` : 'No hay ciudades', rows: rows.slice(0, limit), now: wall };
   }
 
   /** «/temporada oro 6»: una temporada del archipiélago desde ya (manda sobre el calendario). «/temporada off» la termina. */
@@ -2904,6 +2938,7 @@ export class WorldServer {
       }
     }
     if (this.meta.contest && Date.now() >= this.meta.contest.end) this.#finishContest();
+    this.checkScheduledClose();
     this.#updateHordes(now);
     this.#updateFeats(now);
     this.#updateKraken(now);
@@ -3235,6 +3270,11 @@ export class WorldServer {
   /** Abre o cierra el juego (solo moderadores). Al cerrarlo, echa a quien esté conectado. */
   setMaintenance(adminId, on, text = '') {
     if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    this.#setClosed(on, text);
+    return { maintenance: this.maintenanceText() };
+  }
+
+  #setClosed(on, text = '') {
     this.meta.maintenance = on ? { since: Date.now(), text: String(text ?? '').trim().slice(0, 300) } : null;
     if (on) {
       for (const [uid, set] of this.sockets) {
@@ -3242,7 +3282,23 @@ export class WorldServer {
         for (const ws of set) ws.close(4004, 'mantenimiento');
       }
     }
-    return { maintenance: this.maintenanceText() };
+  }
+
+  /**
+   * El cierre programado (SCHEDULED_CLOSE): una hora antes se avisa en el chat y a su hora el juego se
+   * cierra solo, una única vez (si después se abre con /mantenimiento off, no se vuelve a cerrar).
+   */
+  checkScheduledClose(wall = Date.now(), close = SCHEDULED_CLOSE) {
+    if (!close) return;
+    this.meta.scheduledClose ??= {};
+    const done = this.meta.scheduledClose;
+    if (wall >= close.at - HOUR && wall < close.at && done.warned !== close.at) {
+      done.warned = close.at;
+      this.announce(close.warning, 'global', { highlight: 'mantenimiento' });
+    }
+    if (wall < close.at || done.closed === close.at) return;
+    done.closed = close.at;
+    if (!this.meta.maintenance) this.#setClosed(true, close.text);
   }
 
   addChat(userId, text, channel = 'global') {

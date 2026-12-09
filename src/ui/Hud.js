@@ -1970,14 +1970,19 @@ Si juras y no traes ninguna flota, serás perjuro: ceniza en tu producción y un
         input.value = '';
         return;
       }
-      // Eventos a mano: /temporada, /kraken, /horda, /piratas, /visitante y /competicion (/eventos: la lista)
-      else if (this.game.admin && /^\/(eventos|temporada|kraken|horda|piratas|visitante|competici[oó]n)(\s|$)/i.test(text)) {
+      // Eventos a mano: /temporada, /kraken, /horda, /piratas, /visitante y /competicion (/eventos: la lista);
+      // y /abandonos: las ciudades que antes pasarán a ser macedonias
+      else if (this.game.admin && /^\/(eventos|temporada|kraken|horda|piratas|visitante|competici[oó]n|abandonos)(\s|$)/i.test(text)) {
         const [, cmd, arg] = /^\/(\S+)\s*(.*)$/.exec(text);
         const kind = cmd.toLowerCase().replace('ó', 'o');
         if (kind === 'eventos') this.#adminEventsHelp();
+        else if (kind === 'abandonos') this.#abandonForecast(await api('POST', '/api/admin/event', { kind }));
         else this.toast((await api('POST', '/api/admin/event', { kind, arg })).text, 'success');
-        if (kind === 'eventos') return;
-      } else if (this.game.admin && /^\/correo-(reapertura|retraso)(\s|$)/i.test(text)) {
+        if (kind === 'eventos' || kind === 'abandonos') {
+          input.value = '';
+          return;
+        }
+      } else if (this.game.admin && /^\/correo-(reapertura|retraso|cierre)(\s|$)/i.test(text)) {
         // /correo-reapertura (o -retraso) prueba: solo a ti; … enviar: a todos los jugadores
         const [cmd, arg] = text.split(/\s+/);
         const kind = cmd.slice(8).toLowerCase();
@@ -1997,6 +2002,26 @@ Si juras y no traes ninguna flota, serás perjuro: ceniza en tu producción y un
     }
   }
 
+  /** /abandonos: las ciudades que antes pasarán a ser macedonias, con el día y la hora (y cuánto falta). */
+  #abandonForecast({ rows, now }) {
+    const when = (t) => new Date(t).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const left = (t) => {
+      const ms = t - now;
+      if (ms <= 0) return 'en cualquier momento';
+      const d = Math.floor(ms / 86_400_000);
+      const h = Math.floor((ms % 86_400_000) / 3_600_000);
+      return d ? `en ${d} d ${h} h` : `en ${h} h ${Math.floor((ms % 3_600_000) / 60_000)} min`;
+    };
+    const list = rows.length
+      ? rows.map((r) => `<div class="info-row"><span><b>${escapeHtml(r.city)}</b> <span class="muted small">· ${escapeHtml(r.name)} · ${r.days} ${r.days === 1 ? 'día' : 'días'} sin entrar${r.warned ? ' · ✉️ avisado' : ''}</span></span><span>${when(r.at)}<br><span class="muted small">${left(r.at)}</span></span></div>`).join('')
+      : '<p class="muted">No hay ninguna ciudad que vaya a quedar abandonada.</p>';
+    this.showModal('admin-abandon', `<div class="modal-card">
+      <div class="panel-head"><span class="panel-icon">🏚️</span><div><h3>Ciudades que quedarán abandonadas</h3><div class="panel-lvl">Si sus dueños no vuelven a entrar · las vacaciones no cuentan</div></div><button class="icon-btn" data-action="close-modal" title="Cerrar">✕</button></div>
+      <p class="muted small">A los 30 días sin entrar se avisa por correo; a los 37, y al menos 7 días después del aviso, la ciudad pasa a ser macedonia. Si el jugador entra antes, todo vuelve a empezar.</p>
+      ${list}
+    </div>`);
+  }
+
   /** La lista de comandos de eventos para los moderadores (/eventos). */
   #adminEventsHelp() {
     const code = (t) => `<code>${t}</code>`;
@@ -2008,10 +2033,12 @@ Si juras y no traes ninguna flota, serás perjuro: ceniza en tu producción y un
       [code('/piratas [jugador]'), '🏴‍☠️ Un asalto pirata contra ese jugador (sin nombre, contra ti).'],
       [code('/visitante [tipo] [jugador]'), `Un visitante en su puerto. Tipos: ${Object.entries(VISITORS).map(([k, v]) => `${v.icon} ${k}`).join(', ')} (al azar si no).`],
       [code('/competicion'), '🏅 Termina ya la competición semanal: reparte los premios y empieza otra.'],
+      [code('/abandonos'), '🏚️ Las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con el día y la hora.'],
       [code('/anuncio texto'), '📢 Un anuncio para todos.'],
       [code('/mantenimiento on|off [aviso]'), '🛠️ Cierra o abre el juego.'],
       [code('/correo-reapertura prueba|enviar'), '✉️ El aviso por correo de la reapertura (domingo 25, 18:00, con wipe): «prueba» te llega solo a ti; «enviar», a todos los jugadores (una vez cada 12 h).'],
       [code('/correo-retraso prueba|enviar'), '✉️ El aviso por correo de que la reapertura se retrasa a las 21:00 de hoy, igual que el anterior.'],
+      [code('/correo-cierre prueba|enviar'), '✉️ El aviso por correo del cierre por mantenimiento del viernes 11 de diciembre a las 8:00 (vuelve el 21), igual que los anteriores.'],
     ];
     this.showModal('admin-events', `<div class="modal-card">
       <div class="panel-head"><span class="panel-icon">🛠️</span><div><h3>Comandos de moderador</h3><div class="panel-lvl">Se escriben en el chat</div></div><button class="icon-btn" data-action="close-modal" title="Cerrar">✕</button></div>

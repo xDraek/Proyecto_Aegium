@@ -133,6 +133,24 @@ export const MAILS = {
       foot: 'Recibes este aviso porque tienes una cuenta en Aegium.',
     }),
   }),
+  // Aviso a todos los jugadores: el cierre por mantenimiento del viernes 11 de diciembre (ver /correo-cierre)
+  cierre: ({ username, link }) => ({
+    subject: 'Aegium cierra este viernes por mantenimiento: vuelve el 21 de diciembre con un gran parche',
+    ...template({
+      title: `Hola, ${username}`,
+      preheader: 'El viernes 11 de diciembre a las 8:00 cerramos por mantenimiento. Volvemos, si todo va bien, el 21 de diciembre, con wipe.',
+      lines: [
+        'Este <b>viernes, 11 de diciembre, a las 8:00</b> (hora peninsular española), Aegium cierra por mantenimiento.',
+        'Vamos a aplicar un <b>gran parche con muchas novedades</b>.',
+        'Si todo va según lo previsto, el juego volverá a abrir el <b>lunes 21 de diciembre</b>. Te avisaremos de la hora exacta.',
+        '<b>Habrá wipe</b>: el mundo empieza de cero. Tu ciudad, tus recursos, tropas, colonias, reliquias y tu puesto en la clasificación se reinician. Tu cuenta se conserva: entrarás con el mismo nombre, contraseña y correo, y fundarás tu ciudad en el mundo nuevo.',
+        'Mientras tanto no se podrá entrar en el juego. ¡Gracias por tu paciencia!',
+      ],
+      button: 'Ir a Aegium',
+      link,
+      foot: 'Recibes este aviso porque tienes una cuenta en Aegium.',
+    }),
+  }),
   registro: ({ username, link }) => ({
     subject: 'Confirma tu cuenta de Aegium',
     ...template({
