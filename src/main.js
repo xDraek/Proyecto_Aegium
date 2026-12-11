@@ -9,6 +9,7 @@ import { freshIslandState, generateSector } from './game/world.js';
 import { ClientGame } from './net/ClientGame.js';
 import { ClientWorld } from './net/ClientWorld.js';
 import { api, getToken, setToken } from './net/api.js';
+import { universeId } from './net/universe.js';
 import { connectLive } from './net/socket.js';
 import { World } from './scene/World.js';
 import { warmPortraits } from './scene/portraits.js';
@@ -114,12 +115,16 @@ async function boot() {
   if (reset) return startLanding(null, { mode: 'reset', resetToken: reset });
   if (verify) {
     try {
-      const { token } = await api('POST', '/api/verify', { token: verify });
+      const { token, city } = await api('POST', '/api/verify', { token: verify });
       setToken(token);
+      // (la ciudad que eligió al registrarse, para fundarla al entrar en un universo)
+      if (city) sessionStorage.setItem('aegium.city', city);
     } catch (err) {
       return startLanding(err.message);
     }
   }
+  // En el portal (/), tras entrar, se elige universo
+  if (getToken() && !universeId()) return startLanding(null, { mode: 'universes' });
   if (getToken()) {
     // Los moderadores: ?gestion abre la consola de gestión y ?ver=nombre, la ciudad de ese jugador en 3D
     const spectate = params.get('ver');
@@ -132,7 +137,7 @@ async function boot() {
       // La cuenta de un moderador sin ciudad: a la consola de gestión
       if (err.data?.adminConsole) return startConsole();
       // Tras un wipe: la cuenta sigue, pero tiene que fundar su ciudad nueva
-      if (err.data?.needCity) return startLanding(err.message, { mode: 'city' });
+      if (err.data?.needCity) return startLanding(err.message, { mode: 'city', city: sessionStorage.getItem('aegium.city') ?? '' });
       if (err.status === 401) setToken(null);
       // (en mantenimiento la sesión se guarda: al reabrir, entra solo)
       startLanding(err.status === 401 ? (/correo/.test(err.message) ? err.message : 'Tu sesión ha caducado. Vuelve a entrar.') : err.status === 503 ? null : err.message);

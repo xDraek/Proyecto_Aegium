@@ -64,6 +64,13 @@
               <button type="button" class="ghost" data-action="mail-resend">Mandarlo otra vez</button>
               <button type="button" class="link small" data-action="mail-back">← Usar otro correo</button>
             </div>
+            <div class="uni-card" hidden>
+              <h3>Elige universo</h3>
+              <p class="muted small">Cada universo es un mundo aparte, con tu misma cuenta: puedes tener una ciudad en cada uno.</p>
+              <ul class="uni-list"></ul>
+              <div class="form-error" role="alert"></div>
+              <button type="button" class="link small" data-action="uni-logout">🚪 Cerrar sesión</button>
+            </div>
           </div>
           <div id="world-stats" class="world-stats"></div>
         </div>
@@ -129,6 +136,7 @@
           <button type="button" data-action="password"><span>🔑 Cuenta y contraseña</span></button>
           <button type="button" data-action="stats" hidden><span>📊 Estadísticas</span></button>
           <button type="button" data-action="console" hidden><span>🛠️ Consola de gestión</span></button>
+          <button type="button" data-action="universes"><span>🌌 Cambiar de universo</span></button>
           <button type="button" data-action="bug"><span>🐞 Reportar un fallo</span></button>
           <button type="button" data-action="logout" class="menu-logout"><span>🚪 Cerrar sesión</span></button>
         </nav>

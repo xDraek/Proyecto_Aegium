@@ -1,4 +1,5 @@
 import { getToken } from './api.js';
+import { livePath } from './universe.js';
 
 // Conexión en vivo con el servidor: le llegan los estados nuevos (un ataque,
 // una flota que vuelve…) y los mensajes del chat al momento. Si se corta,
@@ -11,7 +12,7 @@ export function connectLive(game, { onChat, onChatDelete, onBanned, onBuild }) {
 
   const open = () => {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(getToken() ?? '')}`);
+    ws = new WebSocket(`${proto}://${location.host}${livePath()}?token=${encodeURIComponent(getToken() ?? '')}`);
     ws.onopen = () => {
       retry = 1000;
       game.live = true;

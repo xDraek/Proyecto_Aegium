@@ -23,7 +23,9 @@ export async function openStore({ databaseUrl, file }) {
  * Lo que sobrevive a un wipe en `meta`: la firma de las sesiones, los enlaces de correo pendientes,
  * sanciones, amigos, quién es Fundador, el mantenimiento y los contadores (para no repetir números).
  */
-export const WIPE_KEEP = ['secret', 'tokens', 'mod', 'friends', 'friendRequests', 'founderUntil', 'maintenance', 'mailAllAt', 'sessionsSince', 'mailSeq', 'chatSeq', 'allianceSeq', 'threadSeq', 'postSeq', 'offerSeq', 'nextUserId', 'bugs', 'bugSeq'];
+// (también el foro de la comunidad, los logros de cada cuenta y el registro de moderación: son de
+// todos los universos)
+export const WIPE_KEEP = ['secret', 'tokens', 'mod', 'friends', 'friendRequests', 'founderUntil', 'maintenance', 'scheduledClose', 'mailAllAt', 'sessionsSince', 'mailSeq', 'chatSeq', 'allianceSeq', 'threadSeq', 'postSeq', 'offerSeq', 'nextUserId', 'bugs', 'bugSeq', 'board', 'boardSeen', 'boardPostSeq', 'boardThreadSeq', 'sharedAchievements', 'modLog', 'modInbox'];
 
 const emptyData = () => ({ meta: {}, users: [], players: {}, islands: [], islandStates: {}, chat: [] });
 

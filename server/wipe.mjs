@@ -1,6 +1,6 @@
 // Wipe: el mundo empieza de cero pero las cuentas se quedan (nombre, contraseña y correo).
-// Se borran las partidas, las islas, el chat, las alianzas y los foros; se conservan los amigos,
-// las sanciones y quién es Fundador. Cada jugador funda su ciudad nueva al volver a entrar.
+// Se borran las partidas, las islas, el chat, las alianzas y sus foros; se conservan los amigos,
+// las sanciones, quién es Fundador, los logros de cada cuenta y el foro de la comunidad. Cada jugador funda su ciudad nueva al volver a entrar.
 //
 // Con el servidor PARADO (si no, al guardar volvería a escribir el mundo viejo):
 //

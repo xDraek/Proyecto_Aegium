@@ -1,5 +1,6 @@
 import { BUILDINGS, FEAT_THEMES, GODS, MISSION_TYPES, RELICS, RESEARCH, RESOURCES, RESOURCE_KEYS, VISITORS, WORLD_EVENTS } from '../game/data.js';
 import { api, setToken } from '../net/api.js';
+import { goUniverse, universeId } from '../net/universe.js';
 import { abandonForecastHtml, adminCommand, adminCommandRows } from './adminCommands.js';
 import { askConfirm, askPrompt } from './dialog.js';
 import { escapeHtml, fmtAgo, fmtNum, resIcons, richText, unitList } from './format.js';
@@ -80,18 +81,21 @@ class AdminConsole {
 
   mount() {
     const nav = (short) => SECTIONS.map(([id, icon, name, abbr]) => `<button data-section="${id}" title="${name}"><span class="cs-ico">${icon}</span><span class="cs-lbl">${short ? abbr : name}</span><span class="cs-badge" data-badge="${id}" hidden></span></button>`).join('');
+    const id = universeId();
+    const uniName = id ? id[0].toUpperCase() + id.slice(1) : '';
     const root = document.createElement('div');
     root.id = 'console';
     root.innerHTML = `
       <aside class="cs-side">
-        <div class="cs-brand"><b>Aegium</b><span>Consola de gestión</span></div>
+        <div class="cs-brand"><b>Aegium</b><span>Consola de gestión${uniName ? ` · 🌌 ${uniName}` : ''}</span></div>
         <nav class="cs-nav" aria-label="Secciones">${nav(false)}</nav>
-        <div class="cs-who"><span data-me></span><button class="ghost small" data-action="logout">Salir</button></div>
+        <div class="cs-who"><span data-me></span><button class="ghost small" data-action="universes" title="Cambiar de universo">🌌</button><button class="ghost small" data-action="logout">Salir</button></div>
       </aside>
       <div class="cs-main">
         <header class="cs-top">
-          <div class="cs-brand cs-brand-sm"><b>Aegium</b><span>Gestión</span></div>
+          <div class="cs-brand cs-brand-sm"><b>Aegium</b><span>${uniName ? `🌌 ${uniName}` : 'Gestión'}</span></div>
           <div class="cs-status" data-status></div>
+          <button class="ghost small cs-logout-sm" data-action="universes" title="Cambiar de universo">🌌</button>
           <button class="ghost small cs-logout-sm" data-action="logout">Salir</button>
         </header>
         <main class="cs-body" data-body></main>
@@ -150,8 +154,10 @@ class AdminConsole {
   }
 
   async #refreshInfo() {
-    const info = await this.#call('GET', '/api/admin/console');
+    // (las denuncias del foro de la comunidad, del portal)
+    const [info, board] = await Promise.all([this.#call('GET', '/api/admin/console'), universeId() ? api('GET', '/api/admin/reports').catch(() => null) : null]);
     if (!info) return;
+    if (board) info.reports = board.reports.length;
     this.info = info;
     this.root.querySelector('[data-me]').textContent = `👤 ${info.name}`;
     const chips = [
@@ -566,8 +572,10 @@ class AdminConsole {
         ? `<p class="muted small">Se les pide una comprobación de vez en cuando y sus acciones van más despacio. Revisa su ficha antes de sancionar.</p>${res.bots.map((b) => `<section class="cs-card"><div class="cs-row"><span><b>${escapeHtml(b.name)}</b></span><button class="ghost small" data-player-open="${escapeHtml(b.name)}">👤 Ficha</button></div><ul class="cs-ul">${b.why.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul></section>`).join('')}`
         : '<div class="cs-empty"><span>🤖</span><p>Ahora mismo nadie parece un programa.</p></div>';
     } else if (tab === 'registro') {
-      const res = await this.#call('GET', '/api/admin/log');
+      // (lo de este universo y lo del portal: suspensiones, nombres, contraseñas…)
+      const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
       if (!res) return;
+      if (portal) res.log = [...res.log, ...portal.log].sort((a, b) => b.t - a.t);
       html = res.log.length
         ? `<div class="cs-card cs-scrollx"><table class="cs-table"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>A quién</th><th>Detalle</th></tr></thead><tbody>${res.log.map((l) => `<tr><td class="muted small">${when(l.t)}</td><td>${escapeHtml(l.by)}</td><td>${escapeHtml(l.action)}</td><td>${l.target ? `<button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}</td><td class="muted small">${escapeHtml(l.detail ?? '')}</td></tr>`).join('')}</tbody></table></div>`
         : '<p class="muted">Aún no hay nada en el registro. Cada acción de moderación (sanciones, recursos, mensajes, eventos, anuncios…) se apunta aquí.</p>';
@@ -651,6 +659,7 @@ class AdminConsole {
       location.href = location.pathname;
       return;
     }
+    if (t.closest('[data-action="universes"]')) return goUniverse(null);
     if (t.closest('[data-action="back"]')) return this.#closePlayer();
     const filter = t.closest('[data-filter]')?.dataset.filter;
     if (filter) {

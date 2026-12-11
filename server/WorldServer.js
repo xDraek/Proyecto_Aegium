@@ -125,8 +125,15 @@ function castVote(post, userId, me, vote) {
 }
 
 export class WorldServer {
-  constructor(store) {
+  /**
+   * `role`: «solo» (un mundo con sus cuentas, como siempre), «portal» (las cuentas, el foro y lo
+   * común, sin mundo) o «universe» (un mundo que lee las cuentas del portal). Ver universes.js.
+   */
+  constructor(store, { role = process.env.AEGIUM_ROLE || 'solo' } = {}) {
     this.store = store;
+    this.role = role;
+    // (en un universo: lo que le cuenta el portal, como el mantenimiento)
+    this.portalState = { maintenance: null, scheduledClose: null };
     this.users = new Map(); // id → { id, username, pass, created, lastSeen }
     this.byName = new Map(); // nombre en minúsculas → id
     this.byEmail = new Map(); // correo en minúsculas → id
@@ -266,6 +273,8 @@ export class WorldServer {
   #makeGame(userId, state) {
     const game = new Game({ state, world: this, userId, mode: 'server' });
     game.dirty = false;
+    // (los logros que la cuenta ganó en otros universos)
+    game.extraAchievements = this.sharedAchievements?.[userId] ?? [];
     // Cualquier cambio en su partida se le empuja por la conexión en vivo
     game.addEventListener('change', () => this.pendingPush.add(userId));
     return game;
@@ -317,9 +326,36 @@ export class WorldServer {
     this.users.set(id, { id, username, pass, created, lastSeen: created, email });
     this.byName.set(username.toLowerCase(), id);
     if (email) this.byEmail.set(email, id);
-    this.#settle(id, username, city);
+    if (this.role !== 'portal') this.#settle(id, username, city);
     await this.persist(true);
     return id;
+  }
+
+  /**
+   * En un universo: la cuenta tal como la tiene el portal (una nueva, o un nombre o un correo que
+   * han cambiado). Devuelve si había algo nuevo.
+   */
+  syncUser(u) {
+    if (!u) return false;
+    const old = this.users.get(u.id);
+    if (old && old.username === u.username && old.email === u.email && old.pass === u.pass) return false;
+    if (old) {
+      this.byName.delete(old.username.toLowerCase());
+      if (old.email) this.byEmail.delete(old.email);
+    }
+    this.users.set(u.id, { ...old, ...u, created: Number(u.created), lastSeen: old?.lastSeen ?? 0 });
+    this.byName.set(u.username.toLowerCase(), u.id);
+    if (u.email) this.byEmail.set(u.email, u.id);
+    const game = this.games.get(u.id);
+    if (game && old && old.username !== u.username) {
+      game.state.name = u.username;
+      game.dirty = true;
+      this.mapCache = null;
+      this.rankingCache = null;
+      this.ownerList = null;
+      this.pendingPush.add(u.id);
+    }
+    return true;
   }
 
   /** Cada jugador nuevo (o cada cuenta tras un wipe) abre un sector del archipiélago con su ciudad. */
@@ -343,10 +379,54 @@ export class WorldServer {
     this.announce(`⚓ ${username} funda la ciudad de ${city}`);
   }
 
+  /** Lo que el portal les cuenta a sus universos: el mantenimiento, el cierre, los silencios y el Fundador. */
+  portalInfo(wall = Date.now()) {
+    const close = SCHEDULED_CLOSE && this.meta.scheduledClose?.closed !== SCHEDULED_CLOSE.at && wall < SCHEDULED_CLOSE.at ? SCHEDULED_CLOSE.at : null;
+    const mutes = {};
+    for (const [id, m] of Object.entries(this.meta.mod ?? {})) if ((m?.mutedUntil ?? 0) > wall) mutes[id] = m.mutedUntil;
+    return { maintenance: this.maintenanceText(), scheduledClose: close, mutes, founderUntil: this.meta.founderUntil ?? null, achievements: this.meta.sharedAchievements ?? {} };
+  }
+
+  /** En el portal: los logros que una cuenta ha ganado en un universo. Devuelve si hay alguno nuevo. */
+  recordAchievements(userId, ids) {
+    if (!this.users.has(userId) || !Array.isArray(ids)) return false;
+    const all = (this.meta.sharedAchievements ??= {});
+    const had = new Set(all[userId] ?? []);
+    const fresh = ids.filter((id) => typeof id === 'string' && ACHIEVEMENTS.some((a) => a.id === id) && !had.has(id));
+    if (!fresh.length) return false;
+    all[userId] = [...had, ...fresh];
+    return true;
+  }
+
+  /** En un universo: los logros ganados en él, por cuenta (para que el portal los guarde para todos). */
+  earnedAchievements() {
+    const out = {};
+    for (const [id, g] of this.games) {
+      const own = g.ownAchievements();
+      if (own.length) out[id] = own;
+    }
+    return out;
+  }
+
+  /** En un universo: lo que le cuenta el portal (ver portalInfo). */
+  applyPortal(info = {}) {
+    this.portalState = { maintenance: info.maintenance ?? null, scheduledClose: info.scheduledClose ?? null };
+    const mutes = info.mutes ?? {};
+    for (const [id, m] of Object.entries(this.meta.mod)) if (m?.mutedUntil && !mutes[id]) m.mutedUntil = 0;
+    for (const [id, until] of Object.entries(mutes)) this.meta.mod[id] = { ...this.meta.mod[id], mutedUntil: Number(until) };
+    this.sharedAchievements = info.achievements ?? {};
+    for (const [id, g] of this.games) g.extraAchievements = this.sharedAchievements[id] ?? [];
+    if (info.founderUntil != null && info.founderUntil !== this.meta.founderUntil) {
+      this.meta.founderUntil = info.founderUntil;
+      this.#grantFounders();
+    }
+  }
+
   /** Por qué una cuenta no tiene ciudad: tras un wipe o porque la suya quedó abandonada. */
   needCityText(userId) {
     const a = this.meta.abandoned?.[userId];
     if (a) return `Tu ciudad de ${a.city} quedó abandonada tras más de ${ABANDON.abandonDays} días sin entrar, y ahora la ocupan los macedonios. Funda una ciudad nueva para volver a jugar.`;
+    if (this.role === 'universe') return `Bienvenido a ${process.env.UNIVERSE_NAME || 'este universo'}: es un mundo aparte, con tu misma cuenta. Funda tu ciudad para empezar.`;
     return 'El mundo ha empezado de cero: funda tu ciudad nueva.';
   }
 
@@ -566,7 +646,7 @@ export class WorldServer {
     if (!t) throw new UserError('Este enlace ya no vale: ha caducado o ya se ha usado.');
     if (t.kind === 'registro') {
       const id = await this.register(t.username, null, t.city, { email: t.email, pass: t.pass });
-      return { id, created: true };
+      return { id, created: true, city: t.city };
     }
     const user = this.users.get(t.uid);
     if (!user) throw new UserError('Esa cuenta ya no existe.');
@@ -3249,7 +3329,8 @@ export class WorldServer {
     const online = [...this.users.values()].filter((u) => now - u.lastSeen < ONLINE_MS).length;
     const ev = worldEventAt(clock.now());
     const event = ev.event ? { icon: ev.event.icon, name: ev.event.name, text: ev.event.text, end: ev.end } : null;
-    return { players: this.users.size, online, top: this.ranking(null).top.slice(0, 5), event, maintenance: this.maintenanceText() };
+    // (en un universo, los que tienen ciudad en él: las cuentas son de todos)
+    return { players: this.role === 'universe' ? this.games.size : this.users.size, online, top: this.ranking(null).top.slice(0, 5), event, maintenance: this.maintenanceText() };
   }
 
   // ── Mantenimiento ──────────────────────────────────────────────────────────
@@ -3263,7 +3344,12 @@ export class WorldServer {
   adminConsole(adminId, wall = Date.now()) {
     if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
     const users = [...this.users.values()];
-    const close = SCHEDULED_CLOSE && this.meta.scheduledClose?.closed !== SCHEDULED_CLOSE.at && wall < SCHEDULED_CLOSE.at ? SCHEDULED_CLOSE.at : null;
+    const close =
+      this.role === 'universe'
+        ? (this.portalState.scheduledClose ?? null)
+        : SCHEDULED_CLOSE && this.meta.scheduledClose?.closed !== SCHEDULED_CLOSE.at && wall < SCHEDULED_CLOSE.at
+          ? SCHEDULED_CLOSE.at
+          : null;
     return {
       name: this.users.get(adminId)?.username ?? '',
       hasCity: this.games.has(adminId),
@@ -3523,6 +3609,7 @@ export class WorldServer {
 
   /** El aviso de mantenimiento, o null si el juego está abierto. */
   maintenanceText() {
+    if (this.role === 'universe') return this.portalState.maintenance ?? null;
     const m = this.meta.maintenance;
     if (!m) return null;
     return m.text || 'El servidor está en mantenimiento hasta nuevo aviso. Volvemos pronto.';
@@ -3530,6 +3617,7 @@ export class WorldServer {
 
   /** Si el juego está cerrado para este jugador (los moderadores siempre pueden entrar). */
   closedFor(userId) {
+    if (this.role === 'universe') return !!this.portalState.maintenance && !this.isAdmin(userId);
     return !!this.meta.maintenance && !this.isAdmin(userId);
   }
 
@@ -3555,7 +3643,7 @@ export class WorldServer {
    * cierra solo, una única vez (si después se abre con /mantenimiento off, no se vuelve a cerrar).
    */
   checkScheduledClose(wall = Date.now(), close = SCHEDULED_CLOSE) {
-    if (!close) return;
+    if (!close || this.role === 'universe') return;
     this.meta.scheduledClose ??= {};
     const done = this.meta.scheduledClose;
     if (wall >= close.at - HOUR && wall < close.at && done.warned !== close.at) {
@@ -4204,8 +4292,18 @@ export class WorldServer {
   // Público: se lee sin cuenta (`userId` null) y escriben los jugadores. Quien está silenciado en
   // el chat tampoco escribe aquí; en los anuncios solo escriben los moderadores.
 
+  /** Lo leído del foro: en la partida del jugador o, sin ella (en el portal), en su cuenta. */
+  #boardSeenOf(userId, create = false) {
+    if (userId == null) return null;
+    const game = this.games.get(userId);
+    if (game) return create ? (game.state.boardSeen ??= {}) : game.state.boardSeen;
+    if (!this.users.has(userId)) return null;
+    this.meta.boardSeen ??= {};
+    return create ? (this.meta.boardSeen[userId] ??= {}) : this.meta.boardSeen[userId];
+  }
+
   #boardUnread(userId) {
-    const seen = this.games.get(userId)?.state.boardSeen ?? {};
+    const seen = this.#boardSeenOf(userId) ?? {};
     const me = this.users.get(userId)?.username;
     return this.meta.board.threads.filter((th) => th.lastBy !== me && th.last > (seen[th.id] ?? 0)).length;
   }
@@ -4213,7 +4311,7 @@ export class WorldServer {
   /** Las secciones con cuántos temas tienen y, la de `section`, sus temas (los fijados primero). */
   boardList(userId, section = null) {
     const threads = this.meta.board.threads;
-    const seen = (userId != null && this.games.get(userId)?.state.boardSeen) || {};
+    const seen = this.#boardSeenOf(userId) || {};
     const me = userId != null ? this.users.get(userId)?.username : null;
     const unread = (th) => me != null && th.lastBy !== me && th.last > (seen[th.id] ?? 0);
     const sections = Object.fromEntries(
@@ -4241,13 +4339,13 @@ export class WorldServer {
     const th = threads.find((x) => x.id === id);
     if (!th) throw new UserError('Ese tema ya no existe.');
     const game = userId != null ? this.games.get(userId) : null;
-    if (game) {
-      game.state.boardSeen ??= {};
-      game.state.boardSeen[th.id] = th.last;
-      for (const key of Object.keys(game.state.boardSeen)) if (!threads.some((x) => x.id === Number(key))) delete game.state.boardSeen[key];
-      game.dirty = true;
+    const seen = this.#boardSeenOf(userId, true);
+    if (seen) {
+      seen[th.id] = th.last;
+      for (const key of Object.keys(seen)) if (!threads.some((x) => x.id === Number(key))) delete seen[key];
+      if (game) game.dirty = true;
     }
-    const me = game ? this.users.get(userId).username : null;
+    const me = seen ? this.users.get(userId).username : null;
     const mod = userId != null && this.isAdmin(userId);
     return {
       id: th.id,
@@ -4259,7 +4357,7 @@ export class WorldServer {
       locked: !!th.locked,
       // (las denuncias solo las ven los moderadores)
       // (`staff`: lo escribe alguien del equipo de Aegium)
-      posts: th.posts.map((p) => ({ id: p.id, author: p.author, t: p.t, text: p.text, mine: p.author === me, ...votesOf(p, game ? userId : null), ...(this.admins.has(p.author.toLowerCase()) ? { staff: true } : {}), ...(mod && p.reports?.length ? { reports: p.reports.length } : {}) })),
+      posts: th.posts.map((p) => ({ id: p.id, author: p.author, t: p.t, text: p.text, mine: p.author === me, ...votesOf(p, me ? userId : null), ...(this.admins.has(p.author.toLowerCase()) ? { staff: true } : {}), ...(mod && p.reports?.length ? { reports: p.reports.length } : {}) })),
       me,
       canModerate: mod,
       canReply: !!me && (!th.locked || mod) && (!BOARD_SECTIONS[th.section]?.modOnly || mod),

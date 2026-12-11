@@ -533,6 +533,7 @@ Dejan de comer y de cobrar, y recuperas el 20 % de la madera, la comida y el bro
     const consoleBtn = this.menu.querySelector('[data-action="console"]');
     consoleBtn.hidden = !game.admin;
     consoleBtn.addEventListener('click', () => (location.href = `${location.pathname}?gestion`));
+    this.menu.querySelector('[data-action="universes"]').addEventListener('click', () => (location.href = '/'));
     this.menu.querySelector('[data-action="bug"]').addEventListener('click', () => {
       this.menu.hidden = true;
       this.social.openBugReport();

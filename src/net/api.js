@@ -1,3 +1,5 @@
+import { apiPath } from './universe.js';
+
 // Llamadas al servidor. La sesión es un token que se guarda en el navegador.
 
 const TOKEN_KEY = 'aegium.token';
@@ -37,7 +39,7 @@ export async function api(method, path, body, retried = false) {
   const token = getToken();
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(apiPath(path), {
       method,
       headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session.islandsRev ? { 'x-islands': session.islandsRev } : {}), ...(session.statesRev ? { 'x-states': session.statesRev } : {}) },
       body: body ? JSON.stringify(body) : undefined,

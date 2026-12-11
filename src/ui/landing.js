@@ -1,4 +1,5 @@
 import { api, setToken } from '../net/api.js';
+import { goUniverse, lastUniverse } from '../net/universe.js';
 import { escapeHtml, fmtNum, resIcons } from './format.js';
 
 // Pantalla principal: presentación del juego, entrar o crear una cuenta (con el correo
@@ -12,7 +13,7 @@ const MODES = {
   register: { submit: 'Crear la cuenta', tabs: true, note: 'Te mandaremos un correo para confirmar la cuenta. Tu ciudad se funda al abrir el enlace.' },
   forgot: { submit: 'Mandarme un enlace', note: 'Escribe el correo de tu cuenta y te mandaremos un enlace para poner otra contraseña.' },
   reset: { submit: 'Guardar la contraseña', note: 'Elige tu contraseña nueva.' },
-  city: { submit: 'Fundar mi ciudad', note: 'El mundo ha empezado de cero. Tu cuenta sigue siendo la misma: elige el nombre de tu ciudad nueva.' },
+  city: { submit: 'Fundar mi ciudad', note: 'Tu cuenta sigue siendo la misma: elige el nombre de tu ciudad en este universo.' },
   email: { submit: 'Confirmar mi correo', note: 'Ahora cada cuenta necesita un correo, para poder recuperarla si olvidas la contraseña. Añade el tuyo y confírmalo para seguir jugando.' },
 };
 
@@ -20,7 +21,7 @@ const MODES = {
  * @param {{ onLogin: () => void, message?: string, mode?: string, resetToken?: string }} opts
  *   mode: con qué empieza (por ejemplo 'reset' al abrir el enlace de una contraseña nueva)
  */
-export function showLanding({ onLogin, message, mode: firstMode = 'login', resetToken = null }) {
+export function showLanding({ onLogin, message, mode: firstMode = 'login', resetToken = null, city = '' }) {
   document.body.classList.add('landing-mode');
   const root = $('#landing');
   root.hidden = false;
@@ -161,9 +162,58 @@ export function showLanding({ onLogin, message, mode: firstMode = 'login', reset
     }
   });
 
-  setMode(firstMode);
-  if (message) error.textContent = message;
+  if (firstMode === 'universes') showUniverses(root, message);
+  else {
+    setMode(firstMode);
+    if (city && firstMode === 'city') field('city').value = city;
+    if (message) error.textContent = message;
+  }
   loadStats();
+}
+
+/** Tras entrar: los universos, con lo que tiene en cada uno (como en OGame o Ikariam). */
+async function showUniverses(root, message) {
+  root.querySelector('#auth-form').hidden = true;
+  root.querySelector('.auth .tabs').hidden = true;
+  const card = root.querySelector('.uni-card');
+  card.hidden = false;
+  const list = card.querySelector('.uni-list');
+  const error = card.querySelector('.form-error');
+  error.textContent = message ?? '';
+  card.querySelector('[data-action="uni-logout"]').onclick = () => {
+    setToken(null);
+    location.reload();
+  };
+  list.innerHTML = '<li class="muted small">Cargando…</li>';
+  let data;
+  try {
+    data = await api('GET', '/api/universes');
+  } catch (err) {
+    if (err.status === 401) {
+      setToken(null);
+      return location.reload();
+    }
+    list.innerHTML = '';
+    error.textContent = err.message;
+    return;
+  }
+  const last = lastUniverse();
+  list.innerHTML = data.universes
+    .map((u) => {
+      const mine = u.me ? `Tu ciudad: <b>${escapeHtml(u.me.city)}</b> · ${fmtNum(u.me.score)} puntos` : data.admin ? 'Entras como moderador' : 'Aún no tienes ciudad aquí';
+      // (un moderador sin ciudad no juega: entra a la consola de gestión)
+      const play = u.me || !data.admin ? `<button type="button" class="primary" data-uni="${escapeHtml(u.id)}">${u.me ? 'Entrar' : 'Fundar ciudad'}</button>` : '';
+      const speed = u.speed > 1 ? ` · velocidad ×${u.speed}` : '';
+      return `<li class="${u.id === last ? 'last' : ''}">
+        <div><b class="uni-name">🌌 ${escapeHtml(u.name)}</b><span class="small muted">${u.players === 1 ? '1 capitán' : `${fmtNum(u.players)} capitanes`}${speed}${u.online ? '' : ' · ⚠️ no responde'}</span><span class="small">${mine}</span></div>
+        <div class="uni-actions">
+          ${play}
+          ${data.admin ? `<button type="button" class="${play ? 'ghost small' : 'primary'}" data-uni="${escapeHtml(u.id)}" data-query="?gestion">🛠️ Consola</button>` : ''}
+        </div>
+      </li>`;
+    })
+    .join('');
+  list.querySelectorAll('[data-uni]').forEach((b) => b.addEventListener('click', () => goUniverse(b.dataset.uni, b.dataset.query ?? '')));
 }
 
 async function loadStats() {

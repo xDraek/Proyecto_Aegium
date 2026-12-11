@@ -618,7 +618,14 @@ export class Game extends EventTarget {
     return { available, streak, day, reward, today };
   }
 
+  /** Los logros: los de esta partida y los que la cuenta ganó en otros universos (`extraAchievements`). */
   achievements() {
+    const extra = this.extraAchievements ?? [];
+    return ACHIEVEMENTS.filter((a) => a.check(this) || extra.includes(a.id)).map((a) => a.id);
+  }
+
+  /** Solo los ganados en esta partida. */
+  ownAchievements() {
     return ACHIEVEMENTS.filter((a) => a.check(this)).map((a) => a.id);
   }
 

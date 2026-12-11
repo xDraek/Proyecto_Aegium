@@ -1,7 +1,10 @@
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
+import { fork } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { connect as netConnect } from 'node:net';
 import { WebSocketServer } from 'ws';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +13,8 @@ import { BOT_CHECK, BUILDINGS, HERO_SKILLS, MISSION_TYPES, PLAYER_UNITS, POWERS,
 import { readToken, signToken } from './auth.js';
 import { MAILS, publicUrl, sendMail } from './mail.js';
 import { openStore } from './store.js';
+import { openAccounts, UniverseStore } from './accounts.js';
+import { isPortalRoute, universeDbUrl, universeFile, universeList } from './universes.js';
 import { UserError, WorldServer } from './WorldServer.js';
 
 // Servidor de Aegium: API JSON + archivos del juego.
@@ -20,13 +25,25 @@ import { UserError, WorldServer } from './WorldServer.js';
 // DATA_FILE (archivo local).
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const DEV = process.argv.includes('--dev');
+const DEV = process.argv.includes('--dev') || process.env.AEGIUM_DEV === '1';
+// El papel de este proceso (ver universes.js): el portal (por defecto), un universo o «solo» (un
+// único mundo con sus cuentas, como antes)
+const ROLE = process.env.AEGIUM_ROLE || 'portal';
+const PORTAL = ROLE === 'portal';
+const UNIVERSE = ROLE === 'universe';
+// El secreto con el que el portal y sus universos se reconocen (lo inventa el portal al arrancar)
+const INTERNAL = process.env.INTERNAL_SECRET || (PORTAL ? randomBytes(24).toString('base64url') : null);
+const UNIVERSES = PORTAL ? universeList() : [];
 const argPort = process.argv.indexOf('--port');
 const PORT = Number(argPort > 0 ? process.argv[argPort + 1] : process.env.PORT) || (DEV ? 5173 : 8080);
 universe.speed = Math.max(1, Number(process.env.GAME_SPEED) || 1);
 
-const store = await openStore({ databaseUrl: process.env.DATABASE_URL, file: process.env.DATA_FILE || join(ROOT, 'server', 'data', 'world.json') });
-const world = new WorldServer(store);
+const DATA_FILE = process.env.DATA_FILE || join(ROOT, 'server', 'data', 'world.json');
+const worldStore = await openStore({ databaseUrl: process.env.DATABASE_URL, file: DATA_FILE });
+// (un universo: su mundo en su base de datos y las cuentas, de las del portal)
+const accounts = UNIVERSE ? await openAccounts({ databaseUrl: process.env.ACCOUNTS_DATABASE_URL, file: process.env.ACCOUNTS_FILE }) : null;
+const store = UNIVERSE ? new UniverseStore(worldStore, accounts) : worldStore;
+const world = new WorldServer(store, { role: ROLE });
 await world.load();
 if (!process.env.AUTH_SECRET && store.kind === 'postgres') {
   console.warn('Aviso: define AUTH_SECRET para que las sesiones no dependan del secreto guardado en la base de datos.');
@@ -34,12 +51,20 @@ if (!process.env.AUTH_SECRET && store.kind === 'postgres') {
 
 // El mundo sigue vivo aunque nadie esté conectado
 setInterval(() => {
+  if (PORTAL) {
+    // (el portal solo vigila el cierre programado y les cuenta a sus universos cómo está)
+    const before = world.maintenanceText();
+    world.checkScheduledClose();
+    if (world.maintenanceText() !== before) tellUniverses();
+    return;
+  }
   world.tick();
   world.flushPush();
 }, 1000);
 
 // Los avisos por correo de que una ciudad quedará abandonada (los apunta world.checkAbandoned)
 setInterval(async () => {
+  if (PORTAL) return;
   const list = world.abandonMails.splice(0);
   if (!list.length) return;
   let link;
@@ -231,12 +256,59 @@ function sessionUser(token) {
   return t && !world.sessionClosed(t.uid, t.iat) ? t.uid : null;
 }
 
+/**
+ * Quién hace la petición: en un universo, quien dice el portal (con el secreto interno); si no, el
+ * jugador de su token.
+ */
+function requester(req) {
+  if (UNIVERSE) {
+    if (!INTERNAL || req.headers['x-aegium-internal'] !== INTERNAL) return null;
+    const id = Number(req.headers['x-aegium-user']);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  return sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+}
+
 function authUser(req) {
-  const header = req.headers.authorization ?? '';
-  const uid = sessionUser(header.replace(/^Bearer /, ''));
-  if (uid == null || !world.games.has(uid) || world.isBanned(uid) || !world.hasEmail(uid)) return null;
+  const uid = requester(req);
+  // (en el portal no hay ciudades: basta con la cuenta)
+  if (uid == null || (!PORTAL && !world.games.has(uid)) || !world.users.has(uid) || world.isBanned(uid) || !world.hasEmail(uid)) return null;
   world.seen(uid);
   return uid;
+}
+
+/** En un universo: vuelve a leer las cuentas del portal (las nuevas y lo que haya cambiado). */
+async function syncAccounts() {
+  if (!UNIVERSE) return;
+  try {
+    for (const u of await accounts.users()) world.syncUser(u);
+  } catch (err) {
+    console.error('No se pudieron leer las cuentas del portal:', err.message);
+  }
+}
+// (y le pasa al portal los logros nuevos de sus jugadores)
+const sentAchievements = new Map();
+function reportAchievements() {
+  if (!UNIVERSE || !process.send || !process.connected) return;
+  const list = {};
+  for (const [uid, ids] of Object.entries(world.earnedAchievements())) {
+    const key = ids.join(',');
+    if (sentAchievements.get(uid) === key) continue;
+    sentAchievements.set(uid, key);
+    list[uid] = ids;
+  }
+  if (Object.keys(list).length) process.send({ type: 'achievements', list });
+}
+if (UNIVERSE) {
+  setInterval(syncAccounts, 60_000).unref();
+  setInterval(reportAchievements, 60_000).unref();
+}
+
+/** En un universo: si la cuenta es nueva (o ha cambiado) en el portal, se trae antes de seguir. */
+async function ensureUser(req) {
+  if (!UNIVERSE) return;
+  const uid = requester(req);
+  if (uid != null && !world.users.has(uid)) world.syncUser(await accounts.user(uid));
 }
 
 /**
@@ -257,6 +329,7 @@ async function handleAdmin(req, res, route, url, uid) {
     return send(res, 200, { message: world.addChat(uid, text, 'global') });
   }
   if (route === 'GET /api/admin/log') return send(res, 200, { log: world.adminLog(uid) });
+  if (route === 'GET /api/admin/portal-log') return send(res, 200, { log: world.adminLog(uid) });
   if (route === 'GET /api/admin/inbox') return send(res, 200, world.adminInbox(uid));
   if (route === 'GET /api/admin/reports') return send(res, 200, { reports: world.adminReports(uid) });
   if (route === 'GET /api/admin/bots') return send(res, 200, { bots: world.adminBots(uid) });
@@ -384,6 +457,12 @@ const ip = (req) => (req.headers['x-forwarded-for']?.split(',')[0] ?? req.socket
 async function api(req, res, url) {
   const route = `${req.method} ${url.pathname}`;
   try {
+    if (PORTAL) {
+      // (lo que responde el propio portal; si no, sigue la API de siempre)
+      await portalApi(req, res, url, route);
+      if (res.headersSent) return;
+    }
+    if (UNIVERSE) await ensureUser(req);
     if (route === 'GET /api/stats') return send(res, 200, world.stats());
     // El foro de la comunidad se lee sin cuenta (con sesión, además se ve qué hay sin leer)
     if (route === 'GET /api/board' || route === 'GET /api/board/thread') {
@@ -406,9 +485,9 @@ async function api(req, res, url) {
         return send(res, 200, { sent: true, email: pending.email });
       }
       if (route === 'POST /api/verify') {
-        const { id, created } = await world.confirm(body.token);
+        const { id, created, city } = await world.confirm(body.token);
         world.seen(id);
-        return send(res, 200, { token: signToken(id, world.secret), created });
+        return send(res, 200, { token: signToken(id, world.secret), created, ...(city ? { city } : {}) });
       }
       if (route === 'POST /api/login') {
         const uid = world.login(body.username, body.password);
@@ -439,7 +518,7 @@ async function api(req, res, url) {
     }
 
     // La cuenta de un moderador no necesita ciudad: entra a la consola de gestión
-    const mod = sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+    const mod = requester(req);
     if (mod != null && world.isAdmin(mod) && !world.isBanned(mod) && !world.games.has(mod)) {
       if (url.pathname.startsWith('/api/admin/')) return await handleAdmin(req, res, route, url, mod);
       if (route === 'GET /api/state') return send(res, 409, { error: 'Tu cuenta de moderador entra a la consola de gestión.', adminConsole: true });
@@ -448,7 +527,7 @@ async function api(req, res, url) {
     const uid = authUser(req);
     if (uid == null) {
       // Tras un wipe la cuenta sigue, pero sin ciudad: solo puede fundarla
-      const acc = sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+      const acc = requester(req);
       if (acc != null && world.needsCity(acc) && !world.isBanned(acc) && world.hasEmail(acc)) {
         if (world.closedFor(acc)) return send(res, 503, { error: world.maintenanceText(), maintenance: true });
         if (route === 'POST /api/found') {
@@ -460,7 +539,7 @@ async function api(req, res, url) {
         return send(res, 409, { error: world.needCityText(acc), needCity: true });
       }
       // Una sesión de antes del correo: que vuelva a entrar para añadirlo
-      const raw = sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+      const raw = requester(req);
       const needEmail = raw != null && world.games.has(raw) && !world.hasEmail(raw);
       return send(res, 401, { error: needEmail ? 'Ahora cada cuenta necesita un correo: vuelve a entrar para añadir el tuyo.' : 'Tienes que iniciar sesión.' });
     }
@@ -781,7 +860,7 @@ function currentBuild() {
 }
 
 let vite = null;
-if (DEV) {
+if (DEV && !UNIVERSE) {
   const { createServer: createVite } = await import('vite');
   vite = await createVite({ root: ROOT, server: { middlewareMode: true }, appType: 'spa' });
 }
@@ -794,7 +873,19 @@ const server = createServer((req, res) => {
     res.writeHead(400);
     return res.end();
   }
+  // Lo de un universo (/alfa/api/…), a su proceso; su página (/alfa/), la de siempre
+  if (PORTAL) {
+    const m = /^\/([a-z0-9-]+)(\/.*)?$/.exec(url.pathname);
+    const uni = m && UNIVERSES.find((u) => u.id === m[1]);
+    if (uni && m[2]?.startsWith('/api/')) return proxyApi(req, res, uni, `${m[2]}${url.search}`);
+    if (uni) {
+      req.url = `${m[2] || '/'}${url.search}`;
+      url = new URL(req.url, 'http://localhost');
+    }
+  }
+  if (UNIVERSE && url.pathname.startsWith('/internal/')) return internalApi(req, res, url);
   if (url.pathname.startsWith('/api/')) return api(req, res, url);
+  if (UNIVERSE) return send(res, 404, { error: 'No existe.' });
   if (vite) return vite.middlewares(req, res);
   // Si algo falla sirviendo un archivo, se responde con un error, no se cae el servidor
   serveStatic(req, res, url).catch((err) => {
@@ -814,8 +905,19 @@ server.on('upgrade', (req, socket, head) => {
   } catch {
     return socket.destroy();
   }
+  // El portal la pasa al universo que toca, diciéndole quién es el jugador
+  if (PORTAL) {
+    const m = /^\/([a-z0-9-]+)\/ws$/.exec(url.pathname);
+    const uni = m && UNIVERSES.find((u) => u.id === m[1]);
+    if (!uni) return; // otras conexiones (p. ej. la recarga de Vite) no son nuestras
+    return proxySocket(req, socket, head, uni, url.searchParams.get('token'));
+  }
   if (url.pathname !== '/ws') return; // otras conexiones (p. ej. la recarga de Vite) no son nuestras
-  const uid = sessionUser(url.searchParams.get('token'));
+  const uid = UNIVERSE ? requester(req) : sessionUser(url.searchParams.get('token'));
+  if (UNIVERSE && uid != null && !world.users.has(uid)) {
+    socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+    return socket.destroy();
+  }
   if (uid == null || !world.games.has(uid) || world.isBanned(uid) || !world.hasEmail(uid)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
@@ -850,13 +952,17 @@ setInterval(() => {
   }
 }, 30_000);
 
-server.listen(PORT, () => {
-  console.log(`Aegium en http://localhost:${PORT} · datos: ${store.kind} · velocidad ×${universe.speed} · ${world.users.size} jugadores`);
+const label = UNIVERSE ? `universo ${process.env.UNIVERSE_NAME ?? process.env.UNIVERSE_ID}` : PORTAL ? 'portal' : 'mundo único';
+server.listen(PORT, UNIVERSE ? '127.0.0.1' : undefined, () => {
+  console.log(`Aegium (${label}) en http://localhost:${PORT} · datos: ${store.kind} · velocidad ×${universe.speed} · ${world.users.size} cuentas`);
 });
 
+let shuttingDown = false;
 async function shutdown() {
-  console.log('Guardando el mundo…');
+  shuttingDown = true;
+  console.log(`Guardando (${label})…`);
   try {
+    for (const child of children.values()) child.kill('SIGTERM');
     await world.persist(true);
   } finally {
     process.exit(0);
@@ -864,3 +970,232 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// (un universo no sigue solo si su portal se para: así no se queda con el puerto)
+if (UNIVERSE && process.connected) process.on('disconnect', shutdown);
+
+// ── El portal y sus universos ─────────────────────────────────────────────────
+
+const children = new Map(); // id del universo → su proceso
+const proxied = new Map(); // jugador → conexiones en vivo que el portal pasa a un universo
+
+/** Crea la base de datos de un universo si no existe (en el mismo Postgres que la del portal). */
+async function ensureDatabase(url) {
+  if (!url || !process.env.DATABASE_URL) return;
+  const name = new URL(url).pathname.slice(1);
+  try {
+    const { rows } = await worldStore.pool.query('select 1 from pg_database where datname = $1', [name]);
+    if (!rows.length) {
+      await worldStore.pool.query(`create database "${name.replace(/"/g, '')}"`);
+      console.log(`Base de datos ${name} creada`);
+    }
+  } catch (err) {
+    console.error(`No se pudo comprobar o crear la base de datos ${name}: ${err.message}`);
+  }
+}
+
+/** Arranca el proceso de un universo (y lo vuelve a arrancar si se para). */
+async function startUniverse(u) {
+  const db = universeDbUrl(process.env.DATABASE_URL, u.id);
+  await ensureDatabase(db);
+  const env = {
+    ...process.env,
+    AEGIUM_ROLE: 'universe',
+    UNIVERSE_ID: u.id,
+    UNIVERSE_NAME: u.name,
+    GAME_SPEED: String(u.speed ?? 1),
+    PORT: String(u.port),
+    INTERNAL_SECRET: INTERNAL,
+    DATABASE_URL: db ?? '',
+    ACCOUNTS_DATABASE_URL: process.env.DATABASE_URL ?? '',
+    DATA_FILE: universeFile(DATA_FILE, u.id),
+    ACCOUNTS_FILE: DATA_FILE,
+    AEGIUM_DEV: DEV ? '1' : '',
+  };
+  const child = fork(fileURLToPath(import.meta.url), [], { env, stdio: 'inherit' });
+  children.set(u.id, child);
+  // Los logros ganados en el universo: se guardan en la cuenta, para todos los universos
+  child.on('message', (m) => {
+    if (m?.type !== 'achievements' || !m.list || typeof m.list !== 'object') return;
+    let fresh = false;
+    for (const [uid, ids] of Object.entries(m.list)) fresh = world.recordAchievements(Number(uid), ids) || fresh;
+    if (fresh) tellUniverses();
+  });
+  child.on('exit', (code) => {
+    if (shuttingDown) return;
+    console.error(`El universo ${u.name} se ha parado (código ${code}): se vuelve a arrancar`);
+    setTimeout(() => startUniverse(u), 2000);
+  });
+  // (cuando esté escuchando, que sepa cómo está el portal)
+  setTimeout(() => tellUniverses(), 3000);
+}
+
+/** Una petición interna a un universo (lo que el portal le cuenta o le pregunta). */
+function internal(u, method, path, body = null) {
+  return new Promise((resolve) => {
+    const data = body ? Buffer.from(JSON.stringify(body)) : null;
+    const req = httpRequest(
+      { host: '127.0.0.1', port: u.port, method, path, timeout: 4000, headers: { 'x-aegium-internal': INTERNAL, 'content-type': 'application/json', ...(data ? { 'content-length': data.length } : {}) } },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          try {
+            resolve(res.statusCode < 300 ? JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => req.destroy());
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+/** Les cuenta a todos los universos cómo está el portal (el mantenimiento y el cierre programado). */
+function tellUniverses() {
+  const info = world.portalInfo();
+  for (const u of UNIVERSES) internal(u, 'POST', '/internal/state', info);
+}
+setInterval(() => PORTAL && tellUniverses(), 15_000).unref();
+
+/** Que los universos vuelvan a leer las cuentas del portal (un nombre, un correo o una contraseña nuevos). */
+function refreshAccounts() {
+  for (const u of UNIVERSES) internal(u, 'POST', '/internal/user');
+}
+
+/** Cierra las conexiones en vivo que ya no valen (cuenta suspendida o sesión cerrada). */
+function pruneSockets() {
+  for (const [uid, set] of proxied) {
+    for (const p of set) if (world.isBanned(uid) || world.sessionClosed(uid, p.iat)) p.socket.destroy();
+  }
+}
+
+/**
+ * Lo que responde el propio portal (la lista de universos y la portada) y un 404 si la ruta es de un
+ * universo. Si no responde nada, la ruta es de las de siempre (sigue en api).
+ */
+async function portalApi(req, res, url, route) {
+  if (!isPortalRoute(url.pathname)) return send(res, 404, { error: 'Esto es de un universo: entra en uno.' });
+  // Los universos, con lo que tiene en cada uno quien pregunta
+  if (route === 'GET /api/universes') {
+    const uid = authUser(req);
+    const list = await Promise.all(
+      UNIVERSES.map(async (u) => {
+        const sum = await internal(u, 'GET', `/internal/summary${uid != null ? `?id=${uid}` : ''}`);
+        return { id: u.id, name: u.name, speed: u.speed, opened: u.opened ?? null, online: sum != null, players: sum?.players ?? 0, me: sum?.me ?? null };
+      }),
+    );
+    return send(res, 200, { universes: list, maintenance: world.maintenanceText(), admin: uid != null && world.isAdmin(uid) });
+  }
+  // La portada: lo del primer universo, con el mantenimiento del portal
+  if (route === 'GET /api/stats') {
+    const stats = UNIVERSES[0] ? await internal(UNIVERSES[0], 'GET', '/internal/stats') : null;
+    return send(res, 200, { ...(stats ?? { players: 0, online: 0, top: [] }), maintenance: world.maintenanceText() });
+  }
+  // Lo que cambia una cuenta (moderación, contraseña, mantenimiento): luego, a los universos
+  if (req.method === 'POST' && (url.pathname.startsWith('/api/admin/') || route === 'POST /api/password' || route === 'POST /api/verify')) {
+    res.on('finish', () => {
+      if (res.statusCode >= 300) return;
+      pruneSockets();
+      refreshAccounts();
+      tellUniverses();
+    });
+  }
+  return undefined;
+}
+
+/** Pasa una petición de la API a su universo, diciéndole quién es el jugador (si hay sesión). */
+function proxyApi(req, res, uni, path) {
+  const uid = sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+  if (uid != null && world.isBanned(uid)) return send(res, 401, { error: 'Tu cuenta está suspendida.' });
+  if (uid != null && world.closedFor(uid)) return send(res, 503, { error: world.maintenanceText(), maintenance: true });
+  const headers = { ...req.headers, 'x-aegium-internal': INTERNAL };
+  delete headers['x-aegium-user'];
+  if (uid != null) headers['x-aegium-user'] = String(uid);
+  headers['x-forwarded-for'] ??= req.socket.remoteAddress ?? '';
+  const out = httpRequest({ host: '127.0.0.1', port: uni.port, method: req.method, path, headers }, (r) => {
+    res.writeHead(r.statusCode ?? 502, r.headers);
+    r.pipe(res);
+  });
+  out.on('error', () => {
+    if (!res.headersSent) send(res, 502, { error: `El universo ${uni.name} no responde ahora mismo. Prueba en un momento.` });
+    else res.destroy();
+  });
+  req.pipe(out);
+}
+
+/** Pasa una conexión en vivo a su universo, diciéndole quién es el jugador. */
+function proxySocket(req, socket, head, uni, token) {
+  const t = readToken(token, world.secret, { withTime: true });
+  const uid = t && !world.sessionClosed(t.uid, t.iat) ? t.uid : null;
+  if (uid == null || world.isBanned(uid) || !world.hasEmail(uid)) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    return socket.destroy();
+  }
+  if (world.closedFor(uid)) {
+    socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+    return socket.destroy();
+  }
+  const upstream = netConnect(uni.port, '127.0.0.1', () => {
+    const lines = ['GET /ws HTTP/1.1'];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const k = req.rawHeaders[i];
+      if (/^x-aegium-/i.test(k)) continue;
+      lines.push(`${k}: ${req.rawHeaders[i + 1]}`);
+    }
+    lines.push(`x-aegium-internal: ${INTERNAL}`, `x-aegium-user: ${uid}`);
+    if (!req.headers['x-forwarded-for']) lines.push(`x-forwarded-for: ${req.socket.remoteAddress ?? ''}`);
+    upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
+    if (head?.length) upstream.write(head);
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+  const set = proxied.get(uid) ?? new Set();
+  const entry = { socket, iat: t.iat };
+  set.add(entry);
+  proxied.set(uid, set);
+  const done = () => {
+    set.delete(entry);
+    if (!set.size) proxied.delete(uid);
+    upstream.destroy();
+    socket.destroy();
+  };
+  socket.on('close', done);
+  socket.on('error', done);
+  upstream.on('close', done);
+  upstream.on('error', done);
+}
+
+// ── Lo que el portal le cuenta o le pregunta a un universo ─────────────────────
+
+async function internalApi(req, res, url) {
+  if (!INTERNAL || req.headers['x-aegium-internal'] !== INTERNAL) return send(res, 403, { error: 'No.' });
+  const route = `${req.method} ${url.pathname}`;
+  try {
+    if (route === 'POST /internal/state') {
+      world.applyPortal(await readJson(req));
+      return send(res, 200, { ok: true });
+    }
+    if (route === 'POST /internal/user') {
+      await syncAccounts();
+      return send(res, 200, { ok: true });
+    }
+    if (route === 'GET /internal/summary') {
+      const id = Number(url.searchParams.get('id'));
+      const g = Number.isSafeInteger(id) ? world.games.get(id) : null;
+      const home = g ? world.island(g.state.home) : null;
+      return send(res, 200, { players: world.games.size, me: g ? { city: home?.name ?? '', score: g.score() } : null });
+    }
+    if (route === 'GET /internal/stats') return send(res, 200, world.stats());
+    return send(res, 404, { error: 'No existe.' });
+  } catch (err) {
+    console.error(err);
+    return send(res, 500, { error: 'Error del servidor.' });
+  }
+}
+
+// (al final: todo lo de arriba ya está listo)
+if (PORTAL) for (const u of UNIVERSES) await startUniverse(u);
