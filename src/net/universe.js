@@ -1,9 +1,9 @@
-import { isPortalRoute } from "./routes.js";
+import { isPortalRoute } from './routes.js';
 
 // El universo en el que se juega: va en la dirección (/alfa/). En la raíz (/) está el portal, donde
 // se entra con la cuenta y se elige universo.
 
-const KEY = "aegium.universe";
+const KEY = 'aegium.universe';
 
 /** El universo de esta página ('alfa'), o null en el portal. */
 export function universeId() {
@@ -28,14 +28,14 @@ export function rememberUniverse(id) {
 }
 
 /** Ir a un universo (o, sin él, al portal). */
-export function goUniverse(id, query = "") {
+export function goUniverse(id, query = '') {
   if (id) rememberUniverse(id);
   location.href = id ? `/${id}/${query}` : `/${query}`;
 }
 
 /** Dónde se pide una ruta de la API: lo de las cuentas, al portal; lo demás, al universo. */
 export function apiPath(path) {
-  if (!path.startsWith("/api/") || isPortalRoute(path)) return path;
+  if (!path.startsWith('/api/') || isPortalRoute(path)) return path;
   const id = universeId();
   return id ? `/${id}${path}` : path;
 }
@@ -43,5 +43,5 @@ export function apiPath(path) {
 /** La conexión en vivo del universo. */
 export function livePath() {
   const id = universeId();
-  return id ? `/${id}/ws` : "/ws";
+  return id ? `/${id}/ws` : '/ws';
 }

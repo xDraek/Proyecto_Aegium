@@ -16,7 +16,7 @@ export default {
   "🏅 Semana": "🏅 Week",
   "la competición semanal: premios para los tres mejores de cada categoría": "the weekly contest: prizes for the top three in each category",
   "Imperios": "Empires",
-  "un punto por cada 100 recursos invertidos": "one point for every 100 resources invested",
+  "un punto por cada 100 recursos invertidos o en tropas vivas": "one point for every 100 resources invested or in living troops",
   "⚔️ Militar": "⚔️ Military",
   "enemigos abatidos en combate (atacando y defendiendo)": "enemies slain in battle (attacking and defending)",
   "Bajas": "Kills",

@@ -12,6 +12,6 @@ const PORTAL_ROUTES = [
 ];
 
 export function isPortalRoute(path) {
-  const clean = String(path).split("?")[0];
+  const clean = String(path).split('?')[0];
   return PORTAL_ROUTES.some((re) => re.test(clean));
 }

@@ -9,7 +9,7 @@
 //   cuentas de la del portal y se fía de quien le dice el portal que es el jugador.
 
 /** Los universos abiertos. `speed`: velocidad del juego en él (si no, GAME_SPEED). */
-export const UNIVERSES = [{ id: "alfa", name: "Alfa" }];
+export const UNIVERSES = [{ id: 'alfa', name: 'Alfa' }];
 
 /** El puerto interno del primer universo (los demás, los siguientes). */
 export const UNIVERSE_PORT = 9101;
@@ -21,7 +21,7 @@ export function universeList(env = process.env) {
     try {
       list = JSON.parse(env.UNIVERSES);
     } catch {
-      console.error("UNIVERSES no es un JSON válido: se usan los de siempre.");
+      console.error('UNIVERSES no es un JSON válido: se usan los de siempre.');
     }
   }
   const base = Number(env.UNIVERSE_PORT) || UNIVERSE_PORT;
@@ -34,7 +34,7 @@ export function universeList(env = process.env) {
 export function universeDbUrl(url, id) {
   if (!url) return null;
   const u = new URL(url);
-  const db = u.pathname.replace(/^\//, "") || "aegium";
+  const db = u.pathname.replace(/^\//, '') || 'aegium';
   u.pathname = `/${db}_${id}`;
   return u.toString();
 }
@@ -44,4 +44,4 @@ export function universeFile(file, id) {
   return file.replace(/(\.json)?$/, `-${id}.json`);
 }
 
-export { isPortalRoute } from "../src/net/routes.js";
+export { isPortalRoute } from '../src/net/routes.js';

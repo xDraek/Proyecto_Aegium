@@ -5,7 +5,7 @@ import { bossLeft, capByRest, effectiveEmpires, featAt, featBoss, featCoop, feat
 import { Game, krakenText, newState, rebuilding } from '../src/game/Game.js';
 import { fmtEs } from '../src/game/num.js';
 import { ABANDON, ACHIEVEMENTS, ALLIANCE_ROLES, BASIC_RELIC_CHANCE, BOARD, BOARD_SECTIONS, BOT_CHECK, WRECK, CONTEST_CATEGORIES, CONTEST_DAYS, CONTEST_PRIZES, FEATS, FEAT_THEMES, HORDE, KRAKEN_RULES, PROTECTION, PVP_RANGE, QUESTS, UNITS, VISITORS, WONDERS, WORLD_EVENTS, WORLD_EVENT_HOURS } from '../src/game/data.js';
-import { merchantCargo, playerCombat, pointsScale, scoreOf, tradeShips, watchRange, wonderLevel, wonderOf, worldEventAt } from '../src/game/rules.js';
+import { merchantCargo, playerCombat, pointsOf, pointsScale, tradeShips, watchRange, wonderLevel, wonderOf, worldEventAt } from '../src/game/rules.js';
 import { BARBARIAN_ARCHERS, BARBARIAN_GARRISONS, CAMP_LOOT, LAIR_GUARDS, coordsOf, distance, nearestImage, wrapRingFor, fixPlaceName, freshPlaceName, fmtCoords, footprint, freshIslandState, generateContinent, generateSector, homeIsland, KRAKEN_LAIR, MACEDONIAN_CITY, MACEDONIAN_RAID, macedonianCity, sectorCenter, sectorVertices, withoutGold } from '../src/game/world.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword, newRecoveryCode, newSecret, normalizeCode, verifyPassword } from './auth.js';
@@ -1272,7 +1272,10 @@ export class WorldServer {
    * islas neutrales con la media de sus puntos (con 1.000 y 10.000 puntos, como con 5.500).
    */
   hordeScale(uids) {
-    const points = [...uids].map((uid) => scoreOf(this.games.get(uid)?.state.stats?.spent ?? 0));
+    const points = [...uids].map((uid) => {
+      const st = this.games.get(uid)?.state;
+      return st ? pointsOf(st) : 0;
+    });
     return pointsScale(points.length ? points.reduce((a, b) => a + b, 0) / points.length : 0);
   }
 

@@ -1,15 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { readFile } from 'node:fs/promises';
 
 // Las cuentas, vistas desde un universo: las guarda el portal y el universo solo las lee (los
 // nombres, los correos, quién es Fundador…). Postgres si hay ACCOUNTS_DATABASE_URL; si no, el archivo
 // del portal (para desarrollar).
 
 /** Lo de `meta` del portal que también necesita cada universo. */
-const SHARED_META = ["founderUntil", "friends", "friendRequests", "secret"];
+const SHARED_META = ['founderUntil', 'friends', 'friendRequests', 'secret'];
 
 export async function openAccounts({ databaseUrl, file }) {
   if (databaseUrl) {
-    const { default: pg } = await import("pg");
+    const { default: pg } = await import('pg');
     const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
     return new PgAccounts(
       new pg.Pool({
@@ -28,25 +28,17 @@ export class PgAccounts {
   }
 
   async users() {
-    const { rows } = await this.pool.query(
-      "select id, username, pass, created, email from users order by id",
-    );
+    const { rows } = await this.pool.query('select id, username, pass, created, email from users order by id');
     return rows.map((u) => ({ ...u, created: Number(u.created) }));
   }
 
   async user(id) {
-    const { rows } = await this.pool.query(
-      "select id, username, pass, created, email from users where id = $1",
-      [id],
-    );
+    const { rows } = await this.pool.query('select id, username, pass, created, email from users where id = $1', [id]);
     return rows[0] ? { ...rows[0], created: Number(rows[0].created) } : null;
   }
 
   async meta() {
-    const { rows } = await this.pool.query(
-      "select key, value from meta where key = any($1::text[])",
-      [SHARED_META],
-    );
+    const { rows } = await this.pool.query('select key, value from meta where key = any($1::text[])', [SHARED_META]);
     return Object.fromEntries(rows.map((r) => [r.key, r.value]));
   }
 }
@@ -58,7 +50,7 @@ export class FileAccounts {
 
   async #data() {
     try {
-      return JSON.parse(await readFile(this.file, "utf8"));
+      return JSON.parse(await readFile(this.file, 'utf8'));
     } catch {
       return { users: [], meta: {} };
     }
@@ -74,9 +66,7 @@ export class FileAccounts {
 
   async meta() {
     const meta = (await this.#data()).meta ?? {};
-    return Object.fromEntries(
-      SHARED_META.filter((k) => k in meta).map((k) => [k, meta[k]]),
-    );
+    return Object.fromEntries(SHARED_META.filter((k) => k in meta).map((k) => [k, meta[k]]));
   }
 }
 
@@ -95,8 +85,7 @@ export class UniverseStore {
     const data = await this.world.load();
     data.users = await this.accounts.users();
     const shared = await this.accounts.meta();
-    if (shared.founderUntil != null)
-      data.meta.founderUntil = shared.founderUntil;
+    if (shared.founderUntil != null) data.meta.founderUntil = shared.founderUntil;
     // La primera vez, los amigos de cada cuenta (antes eran del único mundo)
     if (!data.meta.friendsImported) {
       data.meta.friends ??= shared.friends ?? {};
@@ -107,7 +96,7 @@ export class UniverseStore {
   }
 
   async createUser() {
-    throw new Error("Las cuentas se crean en el portal.");
+    throw new Error('Las cuentas se crean en el portal.');
   }
 
   async updateEmail() {}

@@ -823,7 +823,7 @@ const TOPICS = {
   competicion: {
     icon: '🏅',
     title: 'Clasificación y competición',
-    body: () => `<p>Ganas <b>un punto por cada 100 recursos</b> que inviertes en obras, investigaciones, tropas y colonias. La clasificación 🏆 ordena a todos los imperios por puntos y tiene también tablas militar (enemigos abatidos), de saqueo y de alianzas.</p>
+    body: () => `<p>Ganas <b>un punto por cada 100 recursos</b> que inviertes en obras, investigaciones y colonias, y por cada 100 que valen las tropas y los barcos que tienes vivos (en casa, en el mar y en tus bases). Si te los matan, desertan o los das de baja, <b>pierdes esos puntos</b>. La clasificación 🏆 ordena a todos los imperios por puntos y tiene también tablas militar (enemigos abatidos), de saqueo y de alianzas.</p>
       <h5>Competición semanal</h5>
       <p>Cada ${CONTEST_DAYS} días se premia a los tres mejores de cada categoría, contando <b>solo lo hecho esa semana</b>:</p>
       ${contestTable()}

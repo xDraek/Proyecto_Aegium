@@ -27,6 +27,8 @@ test('saquear al mismo jugador otra vez el mismo día da cada vez menos botín',
   for (let i = 0; i < 2; i++) {
     B.state.resources = { ...RICH };
     Object.assign(A.state.units, { galeon: 400, hoplita: 200, mercante: 200 });
+    // (el ejército de A cuenta en sus puntos: B, con los mismos, para que no sea «demasiado débil»)
+    B.state.stats.spent = A.score() * 100;
     sendAndArrive(env, A, 'atacar', B.state.home, { galeon: 400, hoplita: 200, mercante: 200 });
     const rep = A.state.reports.find((r) => r.kind === 'ataque');
     assert.equal(rep.outcome, 'victoria');

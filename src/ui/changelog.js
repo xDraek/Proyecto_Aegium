@@ -9,20 +9,22 @@ export const CHANGELOG = [
   {
     id: '2026-12-11a',
     date: '2026-12-11',
-    title: 'Llegan los universos: el primero, Alfa',
+    title: 'La reapertura: universos y muchas novedades',
     items: [
       '🌌 Aegium tiene ahora <b>universos</b>: mundos aparte, cada uno con sus ciudades, sus alianzas, su chat y su clasificación. Abrimos con el primero, <b>Alfa</b>, y vendrán más.',
       '👤 Tu <b>cuenta es la misma en todos</b>: entras con tu nombre y tu contraseña de siempre, eliges universo y fundas tu ciudad en él. Puedes tener una ciudad en cada universo.',
       '🏛️ El <b>foro de la comunidad</b>, tus <b>logros</b> y el título de <b>Fundador</b> son de tu cuenta: se ven en todos los universos. Los logros que ganaste en el mundo anterior se quedan contigo.',
       '🔗 Cada universo tiene su dirección: Alfa está en <b>aegium-online.es/alfa</b>. Para cambiar de universo, en el menú, <b>🌌 Cambiar de universo</b>.',
+      '⚔️ <b>Tus tropas cuentan en los puntos mientras viven</b>: un punto por cada 100 recursos que valen tus tropas y barcos (en casa, en el mar y en tus bases). Si te los destruyen, desertan o los das de baja, <b>pierdes esos puntos</b>.',
     ],
     en: {
-      title: 'Universes are here: the first one, Alfa',
+      title: 'The reopening: universes and lots of new things',
       items: [
         '🌌 Aegium now has <b>universes</b>: separate worlds, each with its own cities, alliances, chat and ranking. We open with the first one, <b>Alfa</b>, and more will come.',
         '👤 Your <b>account is the same in all of them</b>: you log in with your usual name and password, choose a universe and found your city there. You can have a city in each universe.',
         '🏛️ The <b>community forum</b>, your <b>achievements</b> and the <b>Founder</b> title belong to your account: they show in every universe. The achievements you earned in the previous world stay with you.',
         '🔗 Each universe has its own address: Alfa is at <b>aegium-online.es/alfa</b>. To change universe, in the menu, <b>🌌 Change universe</b>.',
+        '⚔️ <b>Your troops count towards your points while they live</b>: one point for every 100 resources your troops and ships are worth (at home, at sea and in your bases). If they are destroyed, desert or you dismiss them, <b>you lose those points</b>.',
       ],
     },
   },

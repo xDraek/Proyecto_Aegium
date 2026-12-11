@@ -47,7 +47,7 @@ test('lo que queda se comparte: si uno grande la arrasa, vuelve con la mitad del
   const [A, B] = env.players;
   A.state.stats.spent = 0;
   B.state.stats.spent = BIG;
-  const k = neutralScale(B.state);
+  let k = neutralScale(B.state);
   const isl = camp(env);
   const before = total(B.island(isl.id).stock);
 
@@ -60,6 +60,8 @@ test('lo que queda se comparte: si uno grande la arrasa, vuelve con la mitad del
   const rt = env.world.islandState(isl.id);
   assert.ok(B.island(isl.id).rebuildUntil, 'queda arrasada');
   env.until(rt.stockAt);
+  // (con los puntos de B de ahora: su ejército cuenta, y ha perdido tropas en el asalto)
+  k = neutralScale(B.state);
   // Vuelve con la mitad de su botín: la mitad del de A para A y la mitad del de B para B
   assert.ok(Math.abs(total(A.island(isl.id).stock) - fullLoot(isl) / 2) < 4);
   assert.ok(Math.abs(total(B.island(isl.id).stock) - fullLoot(isl, k) / 2) < 4);

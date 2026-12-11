@@ -98,7 +98,7 @@ import {
   researchCost,
   researchMax,
   researchSeconds,
-  scoreOf,
+  pointsOf,
   relicBonus,
   storageCapacity,
   totalUnits,
@@ -699,7 +699,7 @@ export class Game extends EventTarget {
   // ── Clasificación ──────────────────────────────────────────────────────────
 
   score() {
-    return scoreOf(this.state.stats.spent);
+    return pointsOf(this.state);
   }
 
   /** Protección de novato: con pocos puntos y en los primeros días nadie te ataca (se acaba con lo que llegue antes). */
@@ -1281,7 +1281,8 @@ export class Game extends EventTarget {
     const total = multiplyCost(u.cost, n);
     if (!canAfford(this.state.resources, total)) return this.#fail('No tienes recursos suficientes.');
 
-    this.#pay(total);
+    // (no se suma a lo invertido: las tropas cuentan en los puntos mientras viven, ver armyValue)
+    this.#pay(total, false);
     const q = this.state.training[u.building];
     const last = q.at(-1);
     const start = last ? last.start + last.count * last.each : now;
@@ -1294,7 +1295,7 @@ export class Game extends EventTarget {
     const q = this.state.training[building];
     const batch = q?.[index];
     if (!batch) return this.#fail('Esa tanda ya no existe.');
-    this.#refund(multiplyCost(batch.cost, batch.count - batch.done), TRAIN_CANCEL_REFUND);
+    this.#refund(multiplyCost(batch.cost, batch.count - batch.done), TRAIN_CANCEL_REFUND, false);
     q.splice(index, 1);
     let start = index === 0 ? now : q[index - 1].start + q[index - 1].count * q[index - 1].each;
     for (let i = index; i < q.length; i++) {
@@ -2517,10 +2518,10 @@ export class Game extends EventTarget {
     if (invest) this.state.stats.spent += sum(cost);
   }
 
-  /** Devuelve una parte (`share`) de lo pagado; lo invertido deja de contar en los puntos. */
-  #refund(cost, share = 1) {
+  /** Devuelve una parte (`share`) de lo pagado; lo invertido (si `invest`) deja de contar en los puntos. */
+  #refund(cost, share = 1, invest = true) {
     for (const [res, n] of Object.entries(cost)) this.state.resources[res] += Math.floor(n * share);
-    this.state.stats.spent = Math.max(0, this.state.stats.spent - sum(cost));
+    if (invest) this.state.stats.spent = Math.max(0, this.state.stats.spent - sum(cost));
   }
 
   /** Recursos que llegan de fuera: botines, recompensas, regalos. */

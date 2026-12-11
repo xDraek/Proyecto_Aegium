@@ -560,7 +560,7 @@ const NEUTRAL_EXP = 0.36;
  * duros que hacer ejército.
  */
 export function neutralScale(state) {
-  return pointsScale(scoreOf(state.stats?.spent ?? 0));
+  return pointsScale(pointsOf(state));
 }
 
 /** La misma curva para unos puntos cualesquiera (la horda la usa con la media de sus colonos). */
@@ -607,6 +607,25 @@ export function pvpHonor(myScore, theirScore) {
 /** Un punto por cada 100 recursos invertidos. */
 export function scoreOf(spent) {
   return Math.floor(spent / 100);
+}
+
+/**
+ * Lo que valen (en recursos) las tropas y los barcos que tienes vivos —en casa, en el mar, en tus
+ * bases y guarniciones— y los que se están entrenando. Cuentan en los puntos mientras existen: si
+ * caen en combate, desertan o los licencias, esos puntos se pierden.
+ */
+export function armyValue(state) {
+  let total = 0;
+  for (const [id, n] of Object.entries(totalUnits(state))) if (n > 0 && UNITS[id]) total += n * sum(UNITS[id].cost ?? {});
+  for (const queue of Object.values(state.training ?? {})) {
+    for (const b of queue ?? []) total += Math.max(0, b.count - b.done) * sum(b.cost ?? {});
+  }
+  return total;
+}
+
+/** Los puntos: lo invertido en la ciudad (edificios, investigaciones, colonias…) y lo que vale tu ejército. */
+export function pointsOf(state) {
+  return scoreOf((state.stats?.spent ?? 0) + armyValue(state));
 }
 
 export function sum(cost) {
