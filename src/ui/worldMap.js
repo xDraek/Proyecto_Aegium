@@ -83,9 +83,11 @@ function featText(f) {
 }
 
 export class WorldMap {
-  constructor(hud) {
+  /** `admin`: el mapa de la consola de gestión (todo el servidor, con la ficha de cada jugador a mano). */
+  constructor(hud, { admin = false } = {}) {
     this.hud = hud;
     this.game = hud.game;
+    this.admin = admin;
     this.data = null;
     this.selected = null;
   }
@@ -114,7 +116,8 @@ export class WorldMap {
     const focusId = typeof focus === 'string' ? focus : null;
     const { cities, islands } = this.data;
     this.byUid = new Map(cities.map((c) => [c.uid, c]));
-    this.home = this.byUid.get(this.game.userId) ?? cities[0] ?? { x: 0, z: 0 };
+    // (en la consola no hay ciudad propia: se empieza por el centro del mundo)
+    this.home = this.admin ? { x: 0, z: 0 } : (this.byUid.get(this.game.userId) ?? cities[0] ?? { x: 0, z: 0 });
     const wars = cities.filter((c) => this.#relation(c.uid, c.aid) === 'guerra').length;
     try {
       this.hidden = new Set(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? '[]'));
@@ -134,22 +137,22 @@ export class WorldMap {
     this.hud.showModal(
       'worldmap',
       `<div class="modal-card wide worldmap">
-        ${head('🌍', 'Mapa del mundo', `${fmtNum(cities.length)} imperios · ${fmtNum(islands.length)} islas${wars ? ` · ⚔️ ${wars} ciudades enemigas` : ''}`)}
+        ${head('🌍', this.admin ? 'Mapa del servidor' : 'Mapa del mundo', `${fmtNum(cities.length)} imperios · ${fmtNum(islands.length)} islas${wars ? ` · ⚔️ ${wars} ciudades enemigas` : ''}`)}
         <div class="wm-tools">
           <form class="inline-form wm-search"><input name="q" list="wm-names" placeholder="Buscar jugador o ciudad…" autocomplete="off" /><datalist id="wm-names">${names}</datalist><button class="ghost small">Buscar</button></form>
           <form class="inline-form wm-coords" title="Ir a unas coordenadas">[<input name="x" type="number" inputmode="numeric" placeholder="x" aria-label="Coordenada x" />:<input name="y" type="number" inputmode="numeric" placeholder="y" aria-label="Coordenada y" />]<button class="ghost small">Ir</button></form>
-          <button class="ghost small" data-wm="home" title="Volver a tu ciudad">⚜ Mi ciudad</button>
+          <button class="ghost small" data-wm="home" title="${this.admin ? 'Volver al centro' : 'Volver a tu ciudad'}">${this.admin ? '🧭 Centro' : '⚜ Mi ciudad'}</button>
           <button class="ghost small" data-wm="in" title="Acercar">＋</button>
           <button class="ghost small" data-wm="out" title="Alejar">－</button>
         </div>
         <div class="wm-wrap"><canvas></canvas><div class="wm-tip" hidden></div><div class="wm-pos"></div></div>
-        <div class="wm-layers" title="Pulsa para mostrar u ocultar"><span class="wm-chip me"><i style="background:${REL.yo.color}"></i>${REL.yo.name}</span>${chips}</div>
+        <div class="wm-layers" title="Pulsa para mostrar u ocultar">${this.admin ? '' : `<span class="wm-chip me"><i style="background:${REL.yo.color}"></i>${REL.yo.name}</span>`}${chips}</div>
         <details class="wm-legend"><summary>Leyenda</summary><div>
           <span><i style="background:#5f9a4a"></i>Continente</span>${this.data.feats?.length ? '<span>🌋 Gesta en marcha</span>' : ''}<span><i style="background:${ISLAND_COLOR.ciudadela}"></i>Ciudad bárbara</span><span><i style="background:${ISLAND_COLOR.kraken}"></i>Guarida del Kraken</span><span><i style="background:${ISLAND_COLOR.ruinas}"></i>Ruinas</span>
-          <span><i class="line"></i>Tus flotas en el mar</span><span><i class="line enemy"></i>Flotas enemigas hacia ti</span>
-          ${reach}<span>🏖️ De vacaciones</span><span>💤 Inactivo</span><span>⛓️ Puerto bloqueado</span><span>🦅 Ocupada</span><span><i class="ring novice"></i>Protección de novato</span>
+          ${this.admin ? '' : `<span><i class="line"></i>Tus flotas en el mar</span><span><i class="line enemy"></i>Flotas enemigas hacia ti</span>
+          ${reach}`}<span>🏖️ De vacaciones</span><span>💤 Inactivo</span><span>⛓️ Puerto bloqueado</span><span>🦅 Ocupada</span><span><i class="ring novice"></i>Protección de novato</span>
         </div></details>
-        <div class="wm-info"><p class="muted small">Arrastra para girar el globo, usa la rueda para acercarte y pulsa una ciudad para ver quién vive en ella.</p></div>
+        <div class="wm-info"><p class="muted small">${this.admin ? 'Arrastra para girar el globo, usa la rueda para acercarte y pulsa una ciudad para abrir la ficha de su dueño o verla en 3D.' : 'Arrastra para girar el globo, usa la rueda para acercarte y pulsa una ciudad para ver quién vive en ella.'}</p></div>
       </div>`,
     );
     const root = this.hud.modal.querySelector('.worldmap');
@@ -574,8 +577,23 @@ export class WorldMap {
     }
     const pos = hit.kind === 'city' || hit.kind === 'feat' ? hit.item : { x: hit.item[0], z: hit.item[1] };
     const dist = Math.round(distance(pos, this.home));
-    const trip = fmtTime(travelSeconds(this.game.state, dist, UNITS.trirreme.speed));
-    const far = `<span class="muted small">${fmtCoords(coordsOf(pos.x, pos.z))} · a ${fmtNum(dist)} leguas · ⛵ ${trip} en trirreme</span>`;
+    const trip = this.admin ? '' : fmtTime(travelSeconds(this.game.state, dist, UNITS.trirreme.speed));
+    const far = this.admin
+      ? `<span class="muted small">${fmtCoords(coordsOf(pos.x, pos.z))}</span>`
+      : `<span class="muted small">${fmtCoords(coordsOf(pos.x, pos.z))} · a ${fmtNum(dist)} leguas · ⛵ ${trip} en trirreme</span>`;
+    // En la consola de gestión: la ficha del jugador y su ciudad en 3D
+    if (this.admin && hit.kind === 'city') {
+      const c = hit.item;
+      this.info.innerHTML = `<div class="wm-card">
+        <div><b>${c.emblem ?? '🏰'} ${escapeHtml(c.city)}</b>
+          <div class="small">de <b>${escapeHtml(c.name)}</b>${c.tag ? ` <span class="tag">[${escapeHtml(c.tag)}]</span>` : ''} · ${fmtNum(c.points)} puntos${c.protected ? ' · 🛡️ novato' : ''}${c.vacation ? ' · 🏖️ de vacaciones' : c.inactive ? ' · 💤 inactivo' : ''}${escapeHtml(portText(c))}</div>
+          ${far}</div>
+        <div class="row-actions">
+          <button class="primary small" data-action="admin-player" data-name="${escapeHtml(c.name)}">👤 Ficha</button>
+          <a class="ghost small" href="?ver=${encodeURIComponent(c.name)}" target="_blank" rel="noopener">🏝️ En 3D</a>
+        </div></div>`;
+      return;
+    }
     if (hit.kind === 'city') {
       const c = hit.item;
       const rel = this.#relation(c.uid, c.aid);
@@ -609,7 +627,8 @@ export class WorldMap {
       const [, , type, colonist] = hit.item;
       const t = ISLAND_TYPES[type];
       const owner = colonist ? this.byUid.get(colonist) : null;
-      this.info.innerHTML = `<div class="wm-card"><div><b>${t?.icon ?? ''} ${owner ? `Colonia de ${escapeHtml(owner.name)}` : (t?.name ?? type)}</b><div>${far}</div></div></div>`;
+      const ficha = this.admin && owner ? `<div class="row-actions"><button class="ghost small" data-action="admin-player" data-name="${escapeHtml(owner.name)}">👤 Ficha del dueño</button></div>` : '';
+      this.info.innerHTML = `<div class="wm-card"><div><b>${t?.icon ?? ''} ${owner ? `Colonia de ${escapeHtml(owner.name)}` : (t?.name ?? type)}</b><div>${far}</div></div>${ficha}</div>`;
     }
   }
 
@@ -744,7 +763,7 @@ export class WorldMap {
     }
 
     // En el móvil (donde cuesta más ubicarse), tu casilla de la cuadrícula resaltada con un halo dorado
-    if (matchMedia('(pointer: coarse)').matches || w < 700) {
+    if (!this.admin && (matchMedia('(pointer: coarse)').matches || w < 700)) {
       const cell = coordsOf(this.home.x, this.home.z);
       const c = coordsCenter(...cell);
       const d = wrapDelta(c.x - this.cx, c.z - this.cz);

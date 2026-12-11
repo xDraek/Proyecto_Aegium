@@ -3255,6 +3255,272 @@ export class WorldServer {
   // ── Mantenimiento ──────────────────────────────────────────────────────────
   // Mientras dura, solo los moderadores entran; a los demás se les dice en la portada.
 
+  // ── Consola de gestión ─────────────────────────────────────────────────────
+  // La cuenta de un moderador no necesita ciudad: entra a una consola desde la que ve a todos los
+  // jugadores y sus ciudades, todo el chat (también el de las alianzas y las gestas) y gestiona el servidor.
+
+  /** Lo de arriba de la consola: quién eres, cuántos juegan y cómo está el servidor. */
+  adminConsole(adminId, wall = Date.now()) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const users = [...this.users.values()];
+    const close = SCHEDULED_CLOSE && this.meta.scheduledClose?.closed !== SCHEDULED_CLOSE.at && wall < SCHEDULED_CLOSE.at ? SCHEDULED_CLOSE.at : null;
+    return {
+      name: this.users.get(adminId)?.username ?? '',
+      hasCity: this.games.has(adminId),
+      accounts: users.length,
+      players: this.games.size,
+      online: users.filter((u) => this.games.has(u.id) && wall - u.lastSeen < ONLINE_MS).length,
+      maintenance: this.maintenanceText(),
+      scheduledClose: close,
+      // Lo pendiente: denuncias del foro, mensajes sin leer del buzón y sospechosos de bot
+      reports: (this.meta.board?.threads ?? []).reduce((n, th) => n + th.posts.filter((p) => p.reports?.length).length, 0),
+      unread: (this.meta.modInbox ?? []).filter((m) => !m.read).length,
+      bots: [...this.games.keys()].filter((uid) => this.botSuspect(uid, wall)).length,
+      now: wall,
+    };
+  }
+
+  /** Todas las cuentas, con su ciudad y lo que hace falta para moderar. */
+  adminPlayers(adminId, wall = Date.now()) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const rows = [];
+    for (const u of this.users.values()) {
+      const g = this.games.get(u.id);
+      const home = g ? this.islands.get(g.state.home) : null;
+      const a = this.allianceOf(u.id);
+      const mod = this.meta.mod?.[u.id] ?? {};
+      rows.push({
+        id: u.id,
+        name: u.username,
+        city: home?.name ?? null,
+        coords: home ? coordsOf(home.x, home.z) : null,
+        score: g ? g.score() : 0,
+        townLevel: g ? g.level('ayuntamiento') : 0,
+        alliance: a ? a.tag : null,
+        lastSeen: this.lastSeenOf(u.id),
+        online: !!g && wall - u.lastSeen < ONLINE_MS,
+        created: u.created ?? 0,
+        admin: this.isAdmin(u.id),
+        banned: !!mod.banned,
+        muted: (mod.mutedUntil ?? 0) > wall,
+        vacation: !!g?.state.vacation,
+        warned: !!g?.state.abandonWarn,
+        abandoned: !!this.meta.abandoned?.[u.id],
+      });
+    }
+    return rows.sort((x, y) => y.score - x.score || x.name.localeCompare(y.name));
+  }
+
+  /** La ficha de un jugador: su ciudad, su economía, su ejército, sus colonias, sus informes… */
+  adminPlayer(adminId, name, wall = Date.now()) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const uid = this.byName.get(String(name ?? '').toLowerCase());
+    const u = uid != null ? this.users.get(uid) : null;
+    if (!u) throw new UserError('No hay ningún jugador con ese nombre.');
+    const mod = this.meta.mod?.[uid] ?? {};
+    const out = {
+      id: uid,
+      name: u.username,
+      email: u.email ?? null,
+      created: u.created ?? 0,
+      lastSeen: this.lastSeenOf(uid),
+      online: wall - u.lastSeen < ONLINE_MS,
+      admin: this.isAdmin(uid),
+      banned: mod.banned ? { reason: mod.reason ?? '' } : null,
+      mutedUntil: (mod.mutedUntil ?? 0) > wall ? mod.mutedUntil : null,
+      abandoned: this.meta.abandoned?.[uid] ?? null,
+      note: this.meta.modNotes?.[uid] ?? null,
+      bot: this.botSuspect(uid),
+      chat: this.chat.filter((m) => m.name === u.username && !m.system).slice(-15).map((m) => ({ t: m.t, text: m.text, channel: m.channel ?? 'global' })),
+      city: null,
+    };
+    const g = this.games.get(uid);
+    if (!g) return out;
+    const now = clock.now();
+    g.update(now);
+    const s = g.state;
+    const home = this.islands.get(s.home);
+    const a = this.allianceOf(uid);
+    const eco = g.economy();
+    out.city = {
+      id: s.home,
+      name: home?.name ?? '',
+      coords: home ? coordsOf(home.x, home.z) : null,
+      score: g.score(),
+      protected: g.isProtected(),
+      vacation: !!s.vacation,
+      warned: s.abandonWarn ?? null,
+      alliance: a ? { tag: a.tag, name: a.name, role: a.roles?.[uid] ?? null } : null,
+      god: s.god ?? null,
+      banner: s.banner ?? null,
+      resources: Object.fromEntries(Object.entries(s.resources).map(([r, n]) => [r, Math.floor(n)])),
+      production: Object.fromEntries(Object.entries(eco.net).map(([r, n]) => [r, Math.round(n)])),
+      capacity: Math.floor(g.capacity()),
+      favor: Math.floor(s.favor ?? 0),
+      buildings: { ...s.buildings },
+      queue: s.queue ?? null,
+      research: { ...(s.research ?? {}) },
+      researchQueue: s.researchQueue ?? null,
+      units: Object.fromEntries(Object.entries(s.units).filter(([, n]) => n > 0)),
+      sheltered: Object.fromEntries(Object.entries(s.sheltered ?? {}).filter(([, n]) => n > 0)),
+      missions: s.missions.map((m) => ({ type: m.type, phase: m.phase ?? null, targetName: m.targetName ?? this.islands.get(m.target)?.name ?? m.target, units: m.units, arrive: m.arrive, back: m.back })),
+      colonies: (s.colonies ?? []).map((c) => ({ name: c.name, specialty: c.specialty, level: c.level ?? 1, raided: (c.raidedUntil ?? 0) > now ? c.raidedUntil : null })),
+      relics: (s.relics ?? []).map((r) => ({ id: r.id, equipped: !!r.equipped })),
+      hero: s.hero ? { level: s.hero.level ?? 1 } : null,
+      stats: { ...s.stats },
+      blockade: s.blockade ? s.blockade.name : null,
+      occupied: s.occupied ? s.occupied.name : null,
+      reports: (s.reports ?? []).slice(0, 12).map((r) => ({ t: r.t, kind: r.kind, title: r.title, outcome: r.outcome ?? null })),
+    };
+    return out;
+  }
+
+  /** El estado de un jugador tal como lo recibe su navegador: para ver su ciudad en 3D desde la consola. */
+  adminSnapshot(adminId, name) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const uid = this.byName.get(String(name ?? '').toLowerCase());
+    if (uid == null || !this.games.has(uid)) throw new UserError('Ese jugador no tiene ciudad.');
+    return this.snapshot(uid, null, null);
+  }
+
+  /** Apunta una acción de moderación en el registro (las últimas 300). */
+  logMod(adminId, action, target = '', detail = '') {
+    const by = this.users.get(adminId)?.username ?? '¿?';
+    (this.meta.modLog ??= []).unshift({ t: Date.now(), by, action, target: String(target ?? '').slice(0, 40), detail: String(detail ?? '').slice(0, 200) });
+    this.meta.modLog.length = Math.min(this.meta.modLog.length, 300);
+  }
+
+  /** El registro de moderación: quién hizo qué y cuándo. */
+  adminLog(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    return this.meta.modLog ?? [];
+  }
+
+  #playerId(name) {
+    const uid = this.byName.get(String(name ?? '').trim().toLowerCase());
+    if (uid == null || !this.users.has(uid)) throw new UserError('No hay ningún jugador con ese nombre.');
+    return uid;
+  }
+
+  /** Dar (o quitar, con cantidades negativas) recursos a un jugador: una compensación, una corrección… */
+  adminGive(adminId, name, bag, note = '') {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const uid = this.#playerId(name);
+    const game = this.games.get(uid);
+    if (!game) throw new UserError('Ese jugador no tiene ciudad.');
+    game.update(clock.now());
+    const clean = {};
+    for (const r of Object.keys(game.state.resources)) {
+      const n = Math.trunc(Number(bag?.[r]) || 0);
+      if (n) clean[r] = Math.max(-1e9, Math.min(1e9, n));
+    }
+    if (!Object.keys(clean).length) throw new UserError('Indica alguna cantidad.');
+    const plus = Object.fromEntries(Object.entries(clean).filter(([, n]) => n > 0));
+    for (const [r, n] of Object.entries(clean)) if (n < 0) game.state.resources[r] = Math.max(0, game.state.resources[r] + n);
+    const why = String(note ?? '').trim().slice(0, 120);
+    if (Object.keys(plus).length) game.giveResources(plus, `🎁 Los moderadores te mandan recursos${why ? `: ${why}` : ''}`);
+    game.dirty = true;
+    this.pendingPush.add(uid);
+    return clean;
+  }
+
+  /** Cierra todas las sesiones de un jugador (tendrá que volver a entrar). */
+  adminKick(adminId, name) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    this.endSessions(this.#playerId(name));
+  }
+
+  /** Una nota privada de los moderadores sobre un jugador (vacía, la borra). */
+  adminNote(adminId, name, text) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const uid = this.#playerId(name);
+    text = String(text ?? '').trim().slice(0, 1000);
+    this.meta.modNotes ??= {};
+    if (text) this.meta.modNotes[uid] = { text, by: this.users.get(adminId)?.username ?? '', t: Date.now() };
+    else delete this.meta.modNotes[uid];
+  }
+
+  /** Un mensaje de los moderadores a un jugador (le llega a su correo del juego; puede contestar). */
+  adminMail(adminId, name, subject, text) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const uid = this.#playerId(name);
+    if (!this.games.has(uid)) throw new UserError('Ese jugador no tiene ciudad: no tiene correo en el juego.');
+    this.#deliverMail(adminId, [uid], this.users.get(uid).username, `🛠️ ${String(subject ?? '').trim() || 'Mensaje de la moderación'}`, text);
+  }
+
+  /** El buzón de moderación (lo que escriben los jugadores a un moderador sin ciudad) y los fallos avisados. */
+  adminInbox(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    return { mail: this.meta.modInbox ?? [], bugs: (this.meta.bugs ?? []).slice(0, 100) };
+  }
+
+  /** Marca leído (o borra) un mensaje del buzón de moderación. */
+  adminInboxOp(adminId, id, op) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const box = (this.meta.modInbox ??= []);
+    const m = box.find((x) => x.id === Number(id));
+    if (!m) return;
+    if (op === 'delete') box.splice(box.indexOf(m), 1);
+    else m.read = true;
+  }
+
+  /** Los mensajes del foro denunciados, con quién los denunció. */
+  adminReports(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const out = [];
+    for (const th of this.meta.board?.threads ?? []) {
+      for (const p of th.posts) {
+        if (!p.reports?.length) continue;
+        out.push({ thread: th.id, title: th.title, post: p.id, author: p.author, t: p.t, text: p.text, by: p.reports.map((u) => this.users.get(u)?.username ?? '¿?') });
+      }
+    }
+    return out.sort((a, b) => b.by.length - a.by.length || b.t - a.t);
+  }
+
+  /** Resuelve una denuncia: borra el mensaje o la descarta (se quitan las denuncias). */
+  adminReportOp(adminId, threadId, postId, op) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const th = this.meta.board?.threads.find((x) => x.id === Number(threadId));
+    const post = th?.posts.find((p) => p.id === Number(postId));
+    if (!post) throw new UserError('Ese mensaje ya no existe.');
+    if (op === 'delete') this.boardModerate(adminId, 'delete-post', { id: th.id, postId: post.id });
+    else post.reports = [];
+    return { author: post.author, title: th.title };
+  }
+
+  /** Quién parece un programa ahora mismo, y por qué (las señales de BOT_CHECK). */
+  adminBots(adminId, now = Date.now()) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const out = [];
+    for (const uid of this.games.keys()) {
+      const why = this.botSuspect(uid, now);
+      if (why) out.push({ name: this.users.get(uid)?.username ?? '¿?', why });
+    }
+    return out;
+  }
+
+  /** El mapa de todo el servidor, sin la niebla de nadie. */
+  adminMap(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    return this.worldMap(adminId);
+  }
+
+  /** Todo el chat, también el de cada alianza y cada gesta, con el nombre del canal. */
+  adminChat(adminId, after = 0) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    return this.chat
+      .filter((m) => m.id > after)
+      .map((m) => {
+        const ch = m.channel ?? 'global';
+        let label = 'General';
+        if (ch.startsWith('a:')) {
+          const a = this.meta.alliances?.[ch.slice(2)];
+          label = a ? `Alianza [${a.tag}]` : 'Alianza';
+        } else if (ch.startsWith('f:')) label = `Gesta · ${this.islands.get(ch.slice(2))?.name ?? ''}`;
+        return { ...m, channel: ch, label };
+      });
+  }
+
   /** El aviso de mantenimiento, o null si el juego está abierto. */
   maintenanceText() {
     const m = this.meta.maintenance;
@@ -4471,7 +4737,7 @@ export class WorldServer {
     const username = this.users.get(userId).username;
     const id = (this.meta.bugSeq = (this.meta.bugSeq ?? 0) + 1);
     this.meta.bugs = [{ id, t: Date.now(), user: username, text, context: Object.fromEntries(info) }, ...(this.meta.bugs ?? [])].slice(0, 300);
-    const admins = [...this.users.values()].filter((u) => this.isAdmin(u.id) && this.games.has(u.id)).map((u) => u.id);
+    const admins = [...this.users.values()].filter((u) => this.isAdmin(u.id)).map((u) => u.id);
     if (admins.length) {
       const details = info.map(([k, v]) => `${k}: ${v}`).join('\n');
       this.#deliverMail(userId, admins, 'Moderadores', `🐞 Fallo #${id}: ${text.replace(/\s+/g, ' ').slice(0, 50)}`, `${text}\n\n— Datos del navegador —\n${details}`);
@@ -4489,6 +4755,14 @@ export class WorldServer {
     const base = { id, t: Date.now(), from, to: toLabel, subject, text };
     const put = (uid, box) => {
       const game = this.games.get(uid);
+      if (!game) {
+        // (un moderador sin ciudad: al buzón de moderación, una sola vez aunque vaya a varios)
+        if (box === 'in' && this.isAdmin(uid) && !(this.meta.modInbox ??= []).some((m) => m.id === id)) {
+          this.meta.modInbox.unshift({ ...base, read: false });
+          this.meta.modInbox.length = Math.min(this.meta.modInbox.length, 200);
+        }
+        return;
+      }
       game.state.mail ??= [];
       game.state.mail.unshift({ ...base, box, read: box === 'out' });
       if (game.state.mail.length > MAX_MAIL) game.state.mail.length = MAX_MAIL;

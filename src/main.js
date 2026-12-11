@@ -17,6 +17,7 @@ import { showLanding } from './ui/landing.js';
 import { startTranslation } from './i18n/index.js';
 import { showAlert } from './ui/dialog.js';
 import { createPerfMeter } from './ui/perf.js';
+import { startConsole } from './ui/console.js';
 
 const DAYNIGHT_KEY = 'aegium.daynight';
 const LABELS_KEY = 'aegium.labels';
@@ -120,10 +121,16 @@ async function boot() {
     }
   }
   if (getToken()) {
+    // Los moderadores: ?gestion abre la consola de gestión y ?ver=nombre, la ciudad de ese jugador en 3D
+    const spectate = params.get('ver');
+    if (spectate) return startSpectate(spectate);
+    if (params.has('gestion')) return startConsole();
     try {
       startGame(await ClientGame.connect());
       return;
     } catch (err) {
+      // La cuenta de un moderador sin ciudad: a la consola de gestión
+      if (err.data?.adminConsole) return startConsole();
       // Tras un wipe: la cuenta sigue, pero tiene que fundar su ciudad nueva
       if (err.data?.needCity) return startLanding(err.message, { mode: 'city' });
       if (err.status === 401) setToken(null);
@@ -163,6 +170,61 @@ function startLanding(message, opts = {}) {
   });
 
   showLanding({ message, ...opts, onLogin: () => location.reload() });
+}
+
+// ── La ciudad de un jugador, vista por un moderador ──────────────────────────
+
+/**
+ * La isla (y el mapa) de un jugador tal como los ve él, solo para mirar: desde la consola de gestión.
+ * No se puede hacer nada en su nombre; el estado se vuelve a pedir cada medio minuto.
+ */
+async function startSpectate(name) {
+  let snap;
+  try {
+    snap = await api('GET', `/api/admin/snapshot?name=${encodeURIComponent(name)}`);
+  } catch (err) {
+    document.body.classList.remove('landing-mode');
+    document.getElementById('landing')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `<div class="spectate-error"><p>${err.message}</p><a href="?gestion">← Volver a la consola</a></div>`);
+    return;
+  }
+  document.body.classList.remove('landing-mode');
+  document.body.classList.add('spectate-mode');
+  document.getElementById('landing')?.remove();
+  const game = new ClientGame({ state: snap.state, world: new ClientWorld(), userId: snap.userId, mode: 'mirror' });
+  game.spectator = true;
+  game.applySnapshot(snap, { first: true });
+  const world = new World(scene, game, { high: readQuality() });
+  world.setDayNight(readDayNight());
+  world.setQuality(readQuality());
+  const bar = document.createElement('div');
+  bar.className = 'spectate-bar';
+  bar.innerHTML = `<span>👁️ Ciudad de <b></b> · solo para mirar</span>
+    <button class="ghost small" data-view="isla">🏝️ Isla</button><button class="ghost small" data-view="mapa">🗺️ Mapa</button>
+    <button class="ghost small" data-refresh>↻ Actualizar</button><a class="ghost small" href="?gestion">✕ Consola</a>`;
+  bar.querySelector('b').textContent = snap.username ?? name;
+  document.body.appendChild(bar);
+  const refresh = async () => {
+    try {
+      game.applySnapshot(await api('GET', `/api/admin/snapshot?name=${encodeURIComponent(name)}`));
+    } catch {
+      // (se vuelve a intentar en la próxima)
+    }
+  };
+  bar.addEventListener('click', (e) => {
+    const view = e.target.closest('[data-view]')?.dataset.view;
+    if (view) world.setView(view);
+    if (e.target.closest('[data-refresh]')) refresh();
+  });
+  addEventListener('keydown', (e) => (e.key === 'm' || e.key === 'M') && world.setView(world.view === 'isla' ? 'mapa' : 'isla'));
+  setInterval(refresh, 30_000);
+  let last = performance.now();
+  world.renderer.setAnimationLoop((now) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    game.update();
+    world.update(dt, now / 1000);
+  });
 }
 
 // ── Partida ───────────────────────────────────────────────────────────────────

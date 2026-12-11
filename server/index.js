@@ -239,6 +239,119 @@ function authUser(req) {
   return uid;
 }
 
+/**
+ * Las rutas de los moderadores (/api/admin/…): la consola de gestión y las acciones de moderación.
+ * Valen también para la cuenta de un moderador que no tiene ciudad.
+ */
+async function handleAdmin(req, res, route, url, uid) {
+  const q = (k) => String(url.searchParams.get(k) ?? '');
+  if (route === 'GET /api/admin/stats') return send(res, 200, world.adminStats(uid));
+  if (route === 'GET /api/admin/console') return send(res, 200, world.adminConsole(uid));
+  if (route === 'GET /api/admin/players') return send(res, 200, { players: world.adminPlayers(uid) });
+  if (route === 'GET /api/admin/player') return send(res, 200, world.adminPlayer(uid, q('name')));
+  if (route === 'GET /api/admin/snapshot') return send(res, 200, world.adminSnapshot(uid, q('name')));
+  if (route === 'GET /api/admin/chat') return send(res, 200, { messages: world.adminChat(uid, Number(q('after')) || 0) });
+  if (route === 'POST /api/admin/chat') {
+    if (limited(`chat:${uid}`, 5, 10_000)) return send(res, 429, { error: 'Espera un poco antes de escribir otra vez.' });
+    const { text } = await readJson(req);
+    return send(res, 200, { message: world.addChat(uid, text, 'global') });
+  }
+  if (route === 'GET /api/admin/log') return send(res, 200, { log: world.adminLog(uid) });
+  if (route === 'GET /api/admin/inbox') return send(res, 200, world.adminInbox(uid));
+  if (route === 'GET /api/admin/reports') return send(res, 200, { reports: world.adminReports(uid) });
+  if (route === 'GET /api/admin/bots') return send(res, 200, { bots: world.adminBots(uid) });
+  if (route === 'GET /api/admin/map') return send(res, 200, world.adminMap(uid));
+  // Las herramientas de la consola (y cada una, al registro de moderación)
+  if (req.method === 'POST' && ['give', 'kick', 'note', 'message', 'inbox', 'report'].includes(url.pathname.slice('/api/admin/'.length))) {
+    const body = await readJson(req);
+    const sub = url.pathname.slice('/api/admin/'.length);
+    const name = String(body.name ?? '');
+    if (sub === 'give') {
+      const given = world.adminGive(uid, name, body.bag, body.note);
+      world.logMod(uid, 'Recursos', name, `${Object.entries(given).map(([r, n]) => `${n > 0 ? '+' : ''}${n} ${r}`).join(', ')}${body.note ? ` · ${body.note}` : ''}`);
+      return send(res, 200, { given });
+    }
+    if (sub === 'kick') {
+      world.adminKick(uid, name);
+      world.logMod(uid, 'Echar (cerrar sesiones)', name);
+    } else if (sub === 'note') {
+      world.adminNote(uid, name, body.text);
+      world.logMod(uid, 'Nota', name, body.text ? String(body.text).slice(0, 80) : '(borrada)');
+    } else if (sub === 'message') {
+      world.adminMail(uid, name, body.subject, body.text);
+      world.logMod(uid, 'Mensaje', name, String(body.subject ?? ''));
+    } else if (sub === 'inbox') world.adminInboxOp(uid, body.id, body.op);
+    else if (sub === 'report') {
+      const r = world.adminReportOp(uid, body.thread, body.post, body.op);
+      world.logMod(uid, body.op === 'delete' ? 'Denuncia: mensaje borrado' : 'Denuncia descartada', r.author, r.title);
+    }
+    return send(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && url.pathname.startsWith('/api/admin/')) {
+    const body = await readJson(req);
+    const sub = url.pathname.slice('/api/admin/'.length);
+    const log = (action, target = '', detail = '') => world.logMod(uid, action, target, detail);
+    if (sub === 'mute') {
+      world.mute(uid, body.name, body.minutes);
+      log(Number(body.minutes) ? `Silenciar ${body.minutes} min` : 'Quitar silencio', body.name);
+    } else if (sub === 'ban') {
+      world.ban(uid, body.name, body.reason, true);
+      log('Suspender', body.name, body.reason);
+    } else if (sub === 'unban') {
+      world.ban(uid, body.name, '', false);
+      log('Readmitir', body.name);
+    } else if (sub === 'delete-chat') {
+      world.deleteChat(uid, body.id);
+      log('Borrar mensaje del chat', '', `#${body.id}`);
+    } else if (sub === 'broadcast') {
+      world.broadcast(uid, body.text);
+      log('Anuncio', '', body.text);
+    } else if (sub === 'reset') {
+      const password = await world.adminResetPassword(uid, body.name);
+      log('Contraseña temporal', body.name);
+      return send(res, 200, { password });
+    } else if (sub === 'rename') {
+      const out = await world.renamePlayer(uid, body.name, body.next);
+      log('Cambiar nombre', body.name, `→ ${body.next}`);
+      return send(res, 200, out);
+    } else if (sub === 'founder') return send(res, 200, world.setFounderUntil(uid, Number(body.until)));
+    else if (sub === 'maintenance') {
+      const out = world.setMaintenance(uid, body.on === true, body.text);
+      log(body.on === true ? 'Cerrar el juego' : 'Abrir el juego', '', body.text);
+      return send(res, 200, out);
+    } else if (sub === 'event') {
+      const out = world.adminEvent(uid, String(body.kind ?? ''), String(body.arg ?? '').slice(0, 100));
+      if (body.kind !== 'abandonos') log(`Evento: ${body.kind}`, '', body.arg);
+      return send(res, 200, typeof out === 'string' ? { text: out } : out);
+    }
+    else if (sub === 'mail-all') {
+      // Un aviso por correo (el cierre, la reapertura o su retraso): «prueba», solo al moderador; si no, a todas las cuentas
+      const kind = ['reapertura', 'retraso', 'cierre'].includes(body.kind) ? body.kind : 'reapertura';
+      const list = world.mailingList(uid, { test: body.test === true, kind });
+      const link = publicUrl(req);
+      let sent = 0;
+      const failed = [];
+      for (const u of list) {
+        try {
+          await sendMail(u.email, MAILS[kind]({ username: u.username, link }));
+          sent++;
+        } catch {
+          failed.push(u.username);
+        }
+      }
+      return send(res, 200, { sent, failed, total: list.length });
+    }
+    else if (sub === 'feat') {
+      const site = typeof body.site === 'string' && body.site.length < 40 ? body.site : null;
+      const omenMinutes = Number.isFinite(body.omenMinutes) && body.omenMinutes > 0 ? Math.min(body.omenMinutes, 24 * 60) : null;
+      return send(res, 200, world.adminStartFeat(uid, { site, omenMinutes }));
+    }
+    else return send(res, 404, { error: 'No existe.' });
+    return send(res, 200, { ok: true });
+  }
+  return send(res, 404, { error: 'No existe.' });
+}
+
 /** Manda el correo de un enlace (registro, correo nuevo o contraseña). */
 async function mailLink(req, kind, { token, email, username }) {
   const param = kind === 'clave' ? 'clave' : 'verificar';
@@ -325,6 +438,13 @@ async function api(req, res, url) {
       }
     }
 
+    // La cuenta de un moderador no necesita ciudad: entra a la consola de gestión
+    const mod = sessionUser(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
+    if (mod != null && world.isAdmin(mod) && !world.isBanned(mod) && !world.games.has(mod)) {
+      if (url.pathname.startsWith('/api/admin/')) return await handleAdmin(req, res, route, url, mod);
+      if (route === 'GET /api/state') return send(res, 409, { error: 'Tu cuenta de moderador entra a la consola de gestión.', adminConsole: true });
+    }
+
     const uid = authUser(req);
     if (uid == null) {
       // Tras un wipe la cuenta sigue, pero sin ciudad: solo puede fundarla
@@ -403,49 +523,8 @@ async function api(req, res, url) {
       return send(res, 200, { message: world.addChat(uid, text, channel) });
     }
 
-    // Moderación
-    if (route === 'GET /api/admin/stats') return send(res, 200, world.adminStats(uid));
-    if (req.method === 'POST' && url.pathname.startsWith('/api/admin/')) {
-      const body = await readJson(req);
-      const sub = url.pathname.slice('/api/admin/'.length);
-      if (sub === 'mute') world.mute(uid, body.name, body.minutes);
-      else if (sub === 'ban') world.ban(uid, body.name, body.reason, true);
-      else if (sub === 'unban') world.ban(uid, body.name, '', false);
-      else if (sub === 'delete-chat') world.deleteChat(uid, body.id);
-      else if (sub === 'broadcast') world.broadcast(uid, body.text);
-      else if (sub === 'reset') return send(res, 200, { password: await world.adminResetPassword(uid, body.name) });
-      else if (sub === 'rename') return send(res, 200, await world.renamePlayer(uid, body.name, body.next));
-      else if (sub === 'founder') return send(res, 200, world.setFounderUntil(uid, Number(body.until)));
-      else if (sub === 'maintenance') return send(res, 200, world.setMaintenance(uid, body.on === true, body.text));
-      else if (sub === 'event') {
-        const out = world.adminEvent(uid, String(body.kind ?? ''), String(body.arg ?? '').slice(0, 100));
-        return send(res, 200, typeof out === 'string' ? { text: out } : out);
-      }
-      else if (sub === 'mail-all') {
-        // Un aviso por correo (el cierre, la reapertura o su retraso): «prueba», solo al moderador; si no, a todas las cuentas
-        const kind = ['reapertura', 'retraso', 'cierre'].includes(body.kind) ? body.kind : 'reapertura';
-        const list = world.mailingList(uid, { test: body.test === true, kind });
-        const link = publicUrl(req);
-        let sent = 0;
-        const failed = [];
-        for (const u of list) {
-          try {
-            await sendMail(u.email, MAILS[kind]({ username: u.username, link }));
-            sent++;
-          } catch {
-            failed.push(u.username);
-          }
-        }
-        return send(res, 200, { sent, failed, total: list.length });
-      }
-      else if (sub === 'feat') {
-        const site = typeof body.site === 'string' && body.site.length < 40 ? body.site : null;
-        const omenMinutes = Number.isFinite(body.omenMinutes) && body.omenMinutes > 0 ? Math.min(body.omenMinutes, 24 * 60) : null;
-        return send(res, 200, world.adminStartFeat(uid, { site, omenMinutes }));
-      }
-      else return send(res, 404, { error: 'No existe.' });
-      return send(res, 200, { ok: true });
-    }
+    // Moderación (y la consola de gestión)
+    if (url.pathname.startsWith('/api/admin/')) return await handleAdmin(req, res, route, url, uid);
 
     // Perfil y cuenta
     if (route === 'GET /api/profile') return send(res, 200, { profile: world.profile(url.searchParams.get('name'), uid) });

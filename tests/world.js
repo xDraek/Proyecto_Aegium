@@ -1,5 +1,5 @@
 import { clock } from '../src/config.js';
-import { WorldServer } from '../server/WorldServer.js';
+import { SCHEDULED_CLOSE, WorldServer } from '../server/WorldServer.js';
 
 // Ayudas para probar las reglas sin navegador: un mundo en memoria con unos
 // cuantos jugadores listos para la guerra y un reloj que se adelanta a mano.
@@ -36,6 +36,9 @@ const RICH = { madera: 50000, piedra: 50000, comida: 50000, hierro: 50000, crist
 export async function makeWorld(names = ['Lucio', 'Anibal', 'Pericles'], { fed = false } = {}) {
   const world = new WorldServer(new MemoryStore());
   await world.load();
+  // (el cierre programado de verdad ya pasó o no toca: que no cierre el juego de las pruebas)
+  if (SCHEDULED_CLOSE) world.meta.scheduledClose = { warned: SCHEDULED_CLOSE.at, closed: SCHEDULED_CLOSE.at };
+  world.meta.maintenance = null;
   const players = [];
   for (const name of names) {
     const id = await world.register(name, 'secreto1', `${name}polis`, { email: `${name.toLowerCase()}@prueba.es` });

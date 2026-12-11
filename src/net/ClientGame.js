@@ -63,6 +63,8 @@ export class ClientGame extends Game {
    * has visto se apunta en tu cuenta, así que otro dispositivo no te los vuelve a enseñar.
    */
   #showNotes(first) {
+    // (un moderador mirando la ciudad de otro: ni sus avisos ni marcar nada como visto)
+    if (this.spectator) return;
     const key = `aegium.lastNote.${this.userId}`;
     let last = this.lastNote;
     if (last == null) {
@@ -96,6 +98,7 @@ export class ClientGame extends Game {
    * dispositivos. Se agrupa y se manda al rato, sin esperar respuesta.
    */
   markSeen(patch) {
+    if (this.spectator) return;
     const seen = (this.state.seen ??= {});
     const p = (this.seenPatch ??= {});
     for (const [ch, id] of Object.entries(patch.chat ?? {})) {
