@@ -2387,14 +2387,16 @@ function puerto(level) {
 /**
  * Cómo se ve el templo consagrado a cada dios: el color del tejado y de las estatuas, y su símbolo en
  * lo alto (y algo más alrededor): Deméter, haces de trigo; Apolo, el sol y laureles; Poseidón, el
- * tridente y un estanque; Atenea, la lechuza y olivos; Zeus, el águila y el rayo.
+ * tridente y un estanque; Atenea, la lechuza y olivos; Zeus, el águila y el rayo. Los tejados no se
+ * repiten: verde la tierra de Deméter, oro el sol de Apolo, azul el mar, gris el hierro de Atenea y
+ * púrpura el rey de los dioses (el dorado del templo sin consagrar es solo de Apolo).
  */
 const GOD_LOOK = {
-  demeter: { roof: { base: '#7a5a1c', rib: '#d9a83a', rib2: '#c9962e', line: '#9a7424', end: '#b8892c' }, statue: '#e2b843', tympanum: '#7a8a3a', cloth: '#c9962e', floor: '#dcc07a' },
+  demeter: { roof: { base: '#3f5a24', rib: '#7f9f45', rib2: '#71913c', line: '#56742f', end: '#8aa84e' }, statue: '#e2b843', tympanum: '#b8862c', cloth: '#c9962e', floor: '#dcc07a' },
   apolo: { roof: C.gold, statue: C.gold, tympanum: '#b8442f', cloth: '#e8a83a', floor: '#efd98c' },
   poseidon: { roof: { base: '#1f4f6e', rib: '#3f8fbf', rib2: '#347fb0', line: '#2a6690', end: '#3a86b5' }, statue: '#4f9a8a', tympanum: '#1f5f8a', cloth: '#2f7fa8', floor: '#a9d0e0' },
   atenea: { roof: { base: '#4f5a64', rib: '#a9b4bd', rib2: '#9aa5ae', line: '#7d8892', end: '#8f9aa3' }, statue: '#c9ced6', tympanum: '#3f4f6a', cloth: '#5a6f9a', floor: '#b9c4b4' },
-  zeus: { roof: { base: '#a89d88', rib: '#f4efe4', rib2: '#e6dfd0', line: '#cfc6b2', end: '#ddd3c0' }, statue: C.gold, tympanum: '#6e2a8a', cloth: '#8a2a6a', floor: '#e4d2b0' },
+  zeus: { roof: { base: '#36223f', rib: '#6a4a86', rib2: '#5f4279', line: '#4c3364', end: '#7a5a96' }, statue: C.gold, tympanum: '#1f2f6a', cloth: '#8a2a6a', floor: '#e4d2b0' },
 };
 const GOLD_METAL = { metalness: 0.6, roughness: 0.35 };
 
@@ -2509,24 +2511,39 @@ function templeOfGod(g, god, base, d, w) {
 
   if (god === 'demeter') {
     // Haces de trigo junto al altar, uno grande en lo alto y dos huertos de trigo a los lados
-    const sheaf = (x, y, z, k = 1) => {
+    // Un haz: los tallos abiertos abajo y arriba, atados por la cintura, y las espigas en abanico
+    const sheaf = (x, y, z, k = 1, metal) => {
       const h = new THREE.Group();
-      h.add(cyl(0.09 * k, 0.07 * k, 0.32 * k, 8, '#d9b45a', 0, 0, 0), cyl(0.1 * k, 0.1 * k, 0.03 * k, 8, '#8a5a2b', 0, 0.12 * k, 0));
-      for (let n = 0; n < 7; n++) {
-        const a = (n / 7) * Math.PI * 2;
-        const ear = mesh(new THREE.ConeGeometry(0.03 * k, 0.14 * k, 4), '#e8c35a');
-        ear.position.set(Math.cos(a) * 0.06 * k, 0.38 * k, Math.sin(a) * 0.06 * k);
-        ear.rotation.set(Math.sin(a) * 0.3, 0, -Math.cos(a) * 0.3);
+      h.add(cyl(0.05 * k, 0.11 * k, 0.2 * k, 8, '#d9b45a', 0, 0, 0, metal), cyl(0.11 * k, 0.05 * k, 0.2 * k, 8, '#d9b45a', 0, 0.2 * k, 0, metal));
+      h.add(cyl(0.058 * k, 0.058 * k, 0.05 * k, 8, '#8a5a2b', 0, 0.175 * k, 0));
+      for (let n = 0; n < 9; n++) {
+        const a = (n / 9) * Math.PI * 2;
+        const lean = n % 2 ? 0.5 : 0.25;
+        const ear = mesh(new THREE.ConeGeometry(0.032 * k, 0.17 * k, 5), '#ecc85e', metal);
+        ear.position.set(Math.cos(a) * 0.07 * k, 0.46 * k, Math.sin(a) * 0.07 * k);
+        ear.rotation.set(Math.sin(a) * lean, 0, -Math.cos(a) * lean);
         h.add(ear);
       }
+      const mid = mesh(new THREE.ConeGeometry(0.035 * k, 0.2 * k, 5), '#ecc85e', metal);
+      mid.position.y = 0.5 * k;
+      h.add(mid);
       h.position.set(x, y, z);
       g.add(h);
     };
     for (const x of [-0.45, 0.45]) sheaf(x, 0, 2.3);
-    sheaf(0, top - 0.05, 0, 2);
+    // El grande, de oro, sobre un pedestal en la cumbrera
+    g.add(box(0.3, 0.12, 0.3, C.marble, 0, top - 0.12, 0));
+    sheaf(0, top, 0, 1.7, GOLD_METAL);
+    // Los dos campos de trigo sagrado, detrás: la tierra arada y las espigas en hileras
     for (const sx of [-1, 1]) {
-      g.add(box(0.7, 0.06, 1.3, '#8a6a3a', sx * 1.75, 0, -0.55));
-      for (let r = 0; r < 4; r++) g.add(box(0.12, 0.16, 1.2, r % 2 ? '#e2c25a' : '#d4b04a', sx * 1.75 - 0.25 + r * 0.17, 0.06, -0.55));
+      g.add(box(0.75, 0.05, 1.3, '#7a5a32', sx * 1.75, 0, -0.55));
+      for (let r = 0; r < 4; r++)
+        for (let c = 0; c < 6; c++) {
+          const stalk = mesh(new THREE.ConeGeometry(0.045, 0.3, 4), (r + c) % 3 ? '#e2c25a' : '#d0a840');
+          stalk.position.set(sx * 1.75 - 0.27 + r * 0.18, 0.2, -1.1 + c * 0.22);
+          stalk.rotation.z = ((c % 3) - 1) * 0.12;
+          g.add(stalk);
+        }
     }
     // Cestas de fruta, la ofrenda de la cosecha
     for (const x of [-1.45, 1.45]) {
@@ -2560,7 +2577,10 @@ function templeOfGod(g, god, base, d, w) {
       leg.rotation.set(Math.sin(a) * 0.2, 0, -Math.cos(a) * 0.2);
       tripod.add(leg);
     }
-    tripod.add(cyl(0.17, 0.1, 0.1, 10, C.gold, 0, 0.48, 0, GOLD_METAL));
+    tripod.add(cyl(0.17, 0.1, 0.12, 10, C.gold, 0, 0.48, 0, GOLD_METAL));
+    for (const sx of [-1, 1]) tripod.add(mesh(new THREE.TorusGeometry(0.05, 0.012, 4, 8), C.gold, GOLD_METAL).translateX(sx * 0.17).translateY(0.62));
+    tripod.add(makeFire(0, 0.6, 0, 0.16));
+    tripod.scale.setScalar(1.3);
     tripod.position.set(0, 0, 2.55);
     g.add(tripod);
     for (const [x, z] of [[-1.85, -0.9], [1.85, -0.9], [-1.85, 0.3], [1.85, 0.3]]) {
@@ -2613,57 +2633,116 @@ function templeOfGod(g, god, base, d, w) {
   } else if (god === 'atenea') {
     // La lechuza en lo alto, un trofeo de lanza y escudo, y el olivar sagrado
     const owl = new THREE.Group();
-    const grey = '#a9b0b8';
-    const body = mesh(new THREE.SphereGeometry(0.17, 9, 7), grey);
-    body.scale.set(1, 1.25, 0.9);
-    owl.add(body);
-    const head = mesh(new THREE.SphereGeometry(0.13, 9, 7), grey);
-    head.position.y = 0.24;
-    owl.add(head);
-    for (const x of [-0.055, 0.055]) {
-      const eye = mesh(new THREE.SphereGeometry(0.035, 6, 5), C.gold, GOLD_METAL);
-      eye.position.set(x, 0.26, 0.11);
-      const ear = mesh(new THREE.ConeGeometry(0.03, 0.09, 4), grey);
-      ear.position.set(x * 1.4, 0.37, 0);
-      owl.add(eye, ear);
+    const brown = '#8a6a4a';
+    const pale = '#e4d6b8';
+    const body = mesh(new THREE.SphereGeometry(0.17, 10, 8), brown);
+    body.scale.set(0.95, 1.3, 0.85);
+    const chest = mesh(new THREE.SphereGeometry(0.13, 9, 7), pale);
+    chest.scale.set(0.9, 1.15, 0.6);
+    chest.position.set(0, -0.02, 0.07);
+    const head = mesh(new THREE.SphereGeometry(0.14, 10, 8), brown);
+    head.scale.set(1.1, 0.9, 0.95);
+    head.position.y = 0.26;
+    owl.add(body, chest, head);
+    for (const sx of [-1, 1]) {
+      // El disco claro de la cara, los ojos grandes de oro y las alas plegadas
+      const disc = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.02, 10), pale);
+      disc.rotation.x = Math.PI / 2;
+      disc.position.set(sx * 0.058, 0.27, 0.115);
+      const eye = mesh(new THREE.SphereGeometry(0.03, 7, 5), C.gold, GOLD_METAL);
+      eye.position.set(sx * 0.058, 0.275, 0.128);
+      const pupil = mesh(new THREE.SphereGeometry(0.013, 5, 4), '#1a1410');
+      pupil.position.set(sx * 0.058, 0.275, 0.155);
+      const wing = mesh(new THREE.SphereGeometry(0.1, 8, 6), '#6e5238');
+      wing.scale.set(0.45, 1.3, 0.9);
+      wing.position.set(sx * 0.15, -0.02, -0.01);
+      const tuft = mesh(new THREE.ConeGeometry(0.025, 0.06, 4), brown);
+      tuft.position.set(sx * 0.1, 0.38, 0);
+      tuft.rotation.z = -sx * 0.5;
+      owl.add(disc, eye, pupil, wing, tuft);
     }
-    owl.position.set(0, top + 0.2, 0);
-    owl.scale.setScalar(1.6);
-    g.add(owl);
+    const beak = mesh(new THREE.ConeGeometry(0.022, 0.06, 4), '#d9a83a');
+    beak.rotation.x = Math.PI / 2 + 0.6;
+    beak.position.set(0, 0.22, 0.14);
+    owl.add(beak);
+    // Posada en una rama de olivo sobre un pedestal
+    owl.add(box(0.36, 0.035, 0.05, C.woodDark, 0, -0.22, 0.02));
+    owl.position.set(0, top + 0.33, 0);
+    owl.scale.setScalar(1.5);
+    g.add(box(0.36, 0.14, 0.3, C.marble, 0, top - 0.12, 0), owl);
     for (const [x, z] of [[-1.85, -0.9], [1.85, -0.9], [-1.9, 0.35], [1.9, 0.35]]) {
       const t = olive('#8a9a6a');
       t.position.set(x, 0, z);
       t.scale.setScalar(0.85);
       g.add(t);
     }
+    // El trofeo de la victoria: un poste con travesaño, el casco con cimera en lo alto, el escudo
+    // colgado y las dos lanzas cruzadas detrás
     const trophy = new THREE.Group();
-    trophy.add(cyl(0.025, 0.025, 0.8, 6, C.woodDark, 0, 0, 0));
-    const shield = mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 16), look.statue, GOLD_METAL);
+    trophy.add(box(0.26, 0.06, 0.26, C.marble, 0, 0, 0), cyl(0.03, 0.03, 0.85, 6, C.woodDark, 0, 0.06, 0), box(0.5, 0.04, 0.04, C.woodDark, 0, 0.72, 0));
+    const helmet = mesh(new THREE.SphereGeometry(0.1, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), look.statue, GOLD_METAL);
+    helmet.position.y = 0.88;
+    trophy.add(helmet, box(0.03, 0.09, 0.2, '#a8231a', 0, 0.99, 0));
+    const shield = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16), '#3f4f6a');
     shield.rotation.x = Math.PI / 2;
-    shield.position.set(0, 0.5, 0.04);
-    const tip = mesh(new THREE.ConeGeometry(0.03, 0.12, 4), look.statue, GOLD_METAL);
-    tip.position.y = 0.86;
-    trophy.add(shield, tip);
+    shield.position.set(0, 0.5, 0.05);
+    const rim = mesh(new THREE.TorusGeometry(0.17, 0.018, 4, 16), C.gold, GOLD_METAL);
+    rim.position.set(0, 0.5, 0.065);
+    const gorgon = mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 10), C.gold, GOLD_METAL);
+    gorgon.rotation.x = Math.PI / 2;
+    gorgon.position.set(0, 0.5, 0.072);
+    trophy.add(shield, rim, gorgon);
+    for (const sx of [-1, 1]) {
+      const spear = cyl(0.012, 0.012, 1.0, 5, C.woodDark, 0, 0, -0.04);
+      spear.rotation.z = sx * 0.45;
+      spear.position.set(sx * 0.1, 0.45, -0.05);
+      trophy.add(spear);
+    }
     trophy.position.set(0, 0, 2.6);
     g.add(trophy);
   } else if (god === 'zeus') {
-    // El águila en lo alto, el rayo en el frontón y dos columnas con águilas de oro delante
+    // El águila en lo alto, el rayo sobre la puerta y dos columnas con águilas de oro delante
     const eagle = (k = 1) => {
       const e = new THREE.Group();
-      e.add(box(0.14, 0.26, 0.14, C.gold, 0, 0, 0, GOLD_METAL));
-      const head = mesh(new THREE.SphereGeometry(0.07, 7, 5), C.gold, GOLD_METAL);
-      head.position.set(0, 0.17, 0.04);
-      e.add(head);
+      const body = mesh(new THREE.SphereGeometry(0.09, 8, 6), C.gold, GOLD_METAL);
+      body.scale.set(0.9, 1.5, 0.9);
+      const head = mesh(new THREE.SphereGeometry(0.06, 8, 6), C.gold, GOLD_METAL);
+      head.position.set(0, 0.17, 0.03);
+      const beak = mesh(new THREE.ConeGeometry(0.022, 0.06, 4), '#e8c35a', GOLD_METAL);
+      beak.rotation.x = Math.PI / 2 + 0.5;
+      beak.position.set(0, 0.155, 0.09);
+      const tail = box(0.1, 0.12, 0.03, C.gold, 0, -0.16, -0.05, GOLD_METAL);
+      tail.rotation.x = -0.4;
+      e.add(body, head, beak, tail);
       for (const sx of [-1, 1]) {
-        const wing = box(0.38, 0.05, 0.16, C.gold, sx * 0.24, 0.08, 0, GOLD_METAL);
-        wing.rotation.z = sx * 0.45;
+        // Cada ala, de frente como en los estandartes: el brazo alzado y la punta, aún más arriba,
+        // con las plumas largas abiertas en abanico
+        const wing = new THREE.Group();
+        wing.position.set(sx * 0.06, 0.06, 0);
+        wing.rotation.z = sx * 0.5;
+        wing.add(box(0.3, 0.15, 0.03, C.gold, sx * 0.15, -0.075, 0, GOLD_METAL));
+        const tip = new THREE.Group();
+        tip.position.set(sx * 0.29, 0, 0);
+        tip.rotation.z = sx * 0.35;
+        tip.add(box(0.2, 0.12, 0.025, C.gold, sx * 0.1, -0.08, 0, GOLD_METAL));
+        for (let f = 0; f < 4; f++) {
+          const feather = box(0.13, 0.03, 0.02, C.gold, sx * 0.24, -0.04 - f * 0.035, 0, GOLD_METAL);
+          feather.rotation.z = -sx * (f * 0.18);
+          tip.add(feather);
+        }
+        wing.add(tip);
         e.add(wing);
       }
       e.scale.setScalar(k);
       return e;
     };
-    const big = eagle(1.7);
-    big.position.set(0, top + 0.2, 0);
+    // En la cumbrera: pedestal, el orbe y el águila encima, mirando al frente
+    g.add(box(0.32, 0.14, 0.32, C.marble, 0, top - 0.12, 0));
+    const orb = mesh(new THREE.SphereGeometry(0.13, 12, 9), '#3f2a6a', GOLD_METAL);
+    orb.position.set(0, top + 0.13, 0);
+    g.add(orb);
+    const big = eagle(1.6);
+    big.position.set(0, top + 0.5, 0);
     g.add(big);
     const bolt = new THREE.Group();
     [[0, 0.12, 0.5], [0.06, 0, -0.5], [0, -0.12, 0.5]].forEach(([x, y, r]) => {
@@ -2671,12 +2750,13 @@ function templeOfGod(g, god, base, d, w) {
       seg.rotation.z = r;
       bolt.add(seg);
     });
-    bolt.position.set(0, base + 1.85, d / 2 + 0.18);
+    // (encima de la puerta, en el muro de la naos: los frontones de este templo miran a los lados)
+    bolt.position.set(0, base + 1.08, d / 2 - 0.43);
     g.add(bolt);
     for (const x of [-1.5, 1.5]) {
       g.add(column(x, 0, 2.3, 1.0, 0.09), box(0.26, 0.06, 0.26, C.marble, x, 1.0, 2.3));
       const e = eagle(0.75);
-      e.position.set(x, 1.13, 2.3);
+      e.position.set(x, 1.22, 2.3);
       e.rotation.y = x > 0 ? -0.4 : 0.4;
       g.add(e);
     }

@@ -3,7 +3,7 @@ import { ACHIEVEMENTS, ALLIANCE_ROLES, BANNER_COLORS, BANNER_EMBLEMS, DAILY_REWA
 import { merchantCargo, tradeShips } from '../game/rules.js';
 import { recentErrors } from '../errors.js';
 import { api, setToken } from '../net/api.js';
-import { bag, escapeHtml, fmtAgo, fmtDec, fmtNum, fmtTime } from './format.js';
+import { bag, escapeHtml, fmtAgo, fmtDec, fmtNum, fmtShort, fmtTime } from './format.js';
 import { askConfirm, askPrompt } from './dialog.js';
 import { initial, nameColor, reactionsHtml } from './board.js';
 
@@ -1130,9 +1130,15 @@ function historyChart(history = []) {
   const H = 110;
   const pad = { l: 34, r: 8, t: 10, b: 20 };
   const vals = history.map((h) => h.points);
+  // El eje empieza en 0: si arrancara en el mínimo, subir un 5 % se vería como pasar de nada a todo
   const max = Math.max(...vals);
-  const min = Math.min(...vals);
+  const min = 0;
   const span = Math.max(1, max - min);
+  const first = vals[0];
+  const last = vals[vals.length - 1];
+  const diff = last - first;
+  const pct = first > 0 ? Math.round((diff / first) * 1000) / 10 : null;
+  const sign = diff >= 0 ? '+' : '−';
   const x = (i) => pad.l + (i / (history.length - 1)) * (W - pad.l - pad.r);
   const y = (v) => pad.t + (1 - (v - min) / span) * (H - pad.t - pad.b);
   const pts = history.map((h, i) => `${x(i).toFixed(1)},${y(h.points).toFixed(1)}`).join(' ');
@@ -1141,11 +1147,12 @@ function historyChart(history = []) {
   const ago = (d) => (today - d === 0 ? 'hoy' : `hace ${today - d} d`);
   const data = JSON.stringify(history.map((h, i) => ({ x: x(i), y: y(h.points), label: `${ago(h.day)} · ${fmtNum(h.points)} puntos` })));
   return `<h4>📈 Puntos de los últimos ${history.length} días</h4>
+    <p class="muted small">${pct != null ? `${sign}${fmtNum(Math.abs(diff))} puntos (${sign}${fmtDec(Math.abs(pct))} %) en ${today - history[0].day} días` : `${sign}${fmtNum(Math.abs(diff))} puntos en ${today - history[0].day} días`}</p>
     <div class="chart" data-points='${escapeHtml(data)}'>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Puntos de ${fmtNum(min)} a ${fmtNum(max)} en ${history.length} días">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Puntos de ${fmtNum(first)} a ${fmtNum(last)} en ${history.length} días">
         ${[0, 0.5, 1].map((k) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + k * (H - pad.t - pad.b)}" y2="${pad.t + k * (H - pad.t - pad.b)}" class="grid" />`).join('')}
-        <text x="${pad.l - 4}" y="${pad.t + 4}" class="axis" text-anchor="end">${fmtNum(max)}</text>
-        <text x="${pad.l - 4}" y="${H - pad.b}" class="axis" text-anchor="end">${fmtNum(min)}</text>
+        <text x="${pad.l - 4}" y="${pad.t + 4}" class="axis" text-anchor="end">${fmtShort(max)}</text>
+        <text x="${pad.l - 4}" y="${H - pad.b}" class="axis" text-anchor="end">0</text>
         <text x="${pad.l}" y="${H - 4}" class="axis">${ago(history[0].day)}</text>
         <text x="${W - pad.r}" y="${H - 4}" class="axis" text-anchor="end">hoy</text>
         <polygon points="${area}" class="area" />

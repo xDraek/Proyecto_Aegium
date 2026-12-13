@@ -1245,7 +1245,10 @@ Dejan de comer y de cobrar, y recuperas el 20 % de la madera, la comida y el bro
     // Conservar lo que haya escrito el jugador si sigue en el mismo panel
     const same = this.panelId === id;
     const saved = {};
-    if (same) for (const el of this.panel.querySelectorAll('input[name], select[name]')) saved[el.name] = el.value;
+    // Las casillas guardan si están marcadas (su value siempre es "on"); los radios, por nombre y valor
+    const keyOf = (el) => (el.type === 'radio' ? `${el.name}=${el.value}` : el.name);
+    const valueOf = (el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value);
+    if (same) for (const el of this.panel.querySelectorAll('input[name], select[name]')) saved[keyOf(el)] = valueOf(el);
     const active = document.activeElement;
     const focused = same && this.panel.contains(active) && active.name ? active.name : null;
     const scroll = this.panel.scrollTop;
@@ -1254,7 +1257,12 @@ Dejan de comer y de cobrar, y recuperas el 20 % de la madera, la comida y el bro
     this.cache.panel = view.html;
     this.panelId = id;
     if (same) {
-      for (const el of this.panel.querySelectorAll('input[name], select[name]')) if (el.name in saved) el.value = saved[el.name];
+      for (const el of this.panel.querySelectorAll('input[name], select[name]')) {
+        const key = keyOf(el);
+        if (!(key in saved)) continue;
+        if (el.type === 'checkbox' || el.type === 'radio') el.checked = saved[key];
+        else el.value = saved[key];
+      }
       syncResPickers(this.panel);
       this.panel.scrollTop = scroll;
       if (focused) this.panel.querySelector(`[name="${focused}"]`)?.focus();
