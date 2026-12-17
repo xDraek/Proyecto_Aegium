@@ -2,6 +2,7 @@ import { BUILDINGS, FEAT_THEMES, GODS, MISSION_TYPES, RELICS, RESEARCH, RESOURCE
 import { api, setToken } from '../net/api.js';
 import { goUniverse, universeId } from '../net/universe.js';
 import { abandonForecastHtml, adminCommand, adminCommandRows } from './adminCommands.js';
+import { recentSignups, summaryTiles } from './consoleSummary.js';
 import { askConfirm, askPrompt } from './dialog.js';
 import { escapeHtml, fmtAgo, fmtNum, resIcons, richText, unitList } from './format.js';
 import { openStats } from './stats.js';
@@ -12,10 +13,12 @@ import { WorldMap } from './worldMap.js';
 // servidor, todo el chat (también el de alianzas y gestas, con los comandos), la moderación
 // (denuncias del foro, buzón, sospechosos de bot y el registro de lo que hace cada moderador), el
 // servidor (mantenimiento, anuncios, eventos, correos) y las estadísticas. En el ordenador, menú a
-// la izquierda y la lista junto a la ficha; en el móvil, barra abajo y una cosa cada vez.
+// la izquierda, un resumen de portada (lo que pide atención), el buscador arriba y los jugadores en
+// tabla junto a la ficha; en el móvil, barra abajo y una cosa cada vez (sin el resumen).
 
 // (con su nombre corto, para la barra de abajo del móvil)
 const SECTIONS = [
+  ['resumen', '🏠', 'Resumen', 'Resumen'],
   ['jugadores', '👥', 'Jugadores', 'Jugadores'],
   ['mapa', '🌍', 'Mapa', 'Mapa'],
   ['chat', '💬', 'Chat', 'Chat'],
@@ -65,7 +68,7 @@ export function startConsole() {
 
 class AdminConsole {
   constructor() {
-    this.section = 'jugadores';
+    this.section = WIDE.matches ? 'resumen' : 'jugadores';
     this.filter = 'todos';
     this.sort = 'puntos';
     this.query = '';
@@ -80,7 +83,8 @@ class AdminConsole {
   }
 
   mount() {
-    const nav = (short) => SECTIONS.map(([id, icon, name, abbr]) => `<button data-section="${id}" title="${name}"><span class="cs-ico">${icon}</span><span class="cs-lbl">${short ? abbr : name}</span><span class="cs-badge" data-badge="${id}" hidden></span></button>`).join('');
+    // (el resumen, solo en el ordenador: en el móvil la barra de abajo sigue con sus seis secciones)
+    const nav = (short) => SECTIONS.filter(([id]) => !short || id !== 'resumen').map(([id, icon, name, abbr]) => `<button data-section="${id}" title="${name}"><span class="cs-ico">${icon}</span><span class="cs-lbl">${short ? abbr : name}</span><span class="cs-badge" data-badge="${id}" hidden></span></button>`).join('');
     const id = universeId();
     const uniName = id ? id[0].toUpperCase() + id.slice(1) : '';
     const root = document.createElement('div');
@@ -95,6 +99,7 @@ class AdminConsole {
         <header class="cs-top">
           <div class="cs-brand cs-brand-sm"><b>Aegium</b><span>${uniName ? `🌌 ${uniName}` : 'Gestión'}</span></div>
           <div class="cs-status" data-status></div>
+          <form class="cs-jump" data-form="jump" role="search"><input name="name" data-jump list="cs-jump-names" autocomplete="off" placeholder="🔎 Ir a la ficha de…" /><datalist id="cs-jump-names"></datalist></form>
           <button class="ghost small cs-logout-sm" data-action="universes" title="Cambiar de universo">🌌</button>
           <button class="ghost small cs-logout-sm" data-action="logout">Salir</button>
         </header>
@@ -112,12 +117,16 @@ class AdminConsole {
     root.addEventListener('change', (e) => this.#change(e));
     root.addEventListener('submit', (e) => this.#submit(e));
     addEventListener('keydown', (e) => e.key === 'Escape' && this.closeModal());
-    WIDE.addEventListener('change', () => this.section === 'jugadores' && this.#renderPlayers());
+    WIDE.addEventListener('change', () => {
+      if (this.section === 'resumen' && !WIDE.matches) this.show('jugadores');
+      else if (this.section === 'jugadores') this.#renderPlayers();
+    });
     this.#refreshInfo();
     setInterval(() => this.#refreshInfo(), 30_000);
-    setInterval(() => this.section === 'chat' && this.#fetchChat(), 4000);
-    setInterval(() => this.section === 'jugadores' && this.#loadPlayers(), 60_000);
-    this.show('jugadores');
+    setInterval(() => (this.section === 'chat' || this.section === 'resumen') && this.#fetchChat(), 4000);
+    setInterval(() => (this.section === 'jugadores' || this.section === 'resumen') && this.#loadPlayers(), 60_000);
+    this.#loadPlayers();
+    this.show(this.section);
   }
 
   // ── Lo común ─────────────────────────────────────────────────────────────────
@@ -173,6 +182,7 @@ class AdminConsole {
       b.textContent = pending > 99 ? '99+' : String(pending);
     }
     if (this.section === 'servidor') this.#renderServer();
+    if (this.section === 'resumen') this.#paintSummaryTop();
   }
 
   show(section) {
@@ -180,7 +190,8 @@ class AdminConsole {
     for (const b of this.root.querySelectorAll('[data-section]')) b.setAttribute('aria-current', String(b.dataset.section === section));
     this.body.scrollTop = 0;
     this.body.dataset.view = section;
-    if (section === 'jugadores') {
+    if (section === 'resumen') this.#renderSummary();
+    else if (section === 'jugadores') {
       this.#renderPlayers();
       this.#loadPlayers();
       if (this.selected) this.#openPlayer(this.selected);
@@ -193,13 +204,91 @@ class AdminConsole {
     else if (section === 'estadisticas') this.#renderStats();
   }
 
+  // ── Resumen (portada en el ordenador) ────────────────────────────────────────
+
+  #renderSummary() {
+    this.body.innerHTML = `<div class="cs-pad cs-summary">
+      <div class="cs-tiles" data-tiles></div>
+      <div class="cs-sumgrid">
+        <section class="cs-card" data-state></section>
+        <section class="cs-card cs-sum-log"><h4>📜 Últimas acciones de moderación <button class="cs-more" data-goto="moderacion:registro">Ver todo →</button></h4><div data-sumlog><p class="muted small">Cargando…</p></div></section>
+        <section class="cs-card cs-sum-chat"><h4>💬 Chat reciente <button class="cs-more" data-section="chat">Abrir el chat →</button></h4><div data-sumchat><p class="muted small">Cargando…</p></div></section>
+        <section class="cs-card"><h4>🆕 Últimas altas <button class="cs-more" data-goto="jugadores:alta">Ver todas →</button></h4><div data-signups></div></section>
+      </div>
+    </div>`;
+    this.#paintSummaryTop();
+    this.#paintSignups();
+    this.#loadSummaryLog();
+    this.#fetchChat().then(() => this.#paintSummaryChat());
+    this.#paintSummaryChat();
+  }
+
+  /** Los avisos de arriba y el estado del juego (se repintan con cada refresco del estado). */
+  #paintSummaryTop() {
+    const tiles = this.body.querySelector('[data-tiles]');
+    if (!tiles) return;
+    tiles.innerHTML = summaryTiles(this.info, this.players)
+      .map((t) => `<button class="cs-tile${t.alert ? ' alert' : ''}${t.n ? '' : ' calm'}" data-goto="${t.goto}"><span class="cs-tile-ico">${t.icon}</span><b>${fmtNum(t.n)}</b><span>${t.label}</span></button>`)
+      .join('');
+    const i = this.info;
+    this.body.querySelector('[data-state]').innerHTML = i
+      ? `<h4>🛠️ Estado del juego</h4>
+        <p class="cs-state ${i.maintenance ? 'bad' : 'ok'}">${i.maintenance ? '🔒 Cerrado por mantenimiento' : '✅ Abierto: los jugadores pueden entrar'}</p>
+        ${i.maintenance ? `<p class="muted small cs-pre">${escapeHtml(i.maintenance)}</p>` : ''}
+        ${i.scheduledClose ? `<p class="muted small">⏰ Cierre programado: ${when(i.scheduledClose)}</p>` : ''}
+        <div class="cs-row"><span>Con ciudad</span><b>${fmtNum(i.players)}</b></div>
+        <div class="cs-row"><span>Cuentas</span><b>${fmtNum(i.accounts)}</b></div>
+        <div class="cs-actions"><button class="ghost small" data-section="servidor">Ir a Servidor →</button></div>`
+      : '<h4>🛠️ Estado del juego</h4><p class="muted small">Cargando…</p>';
+  }
+
+  #paintSignups() {
+    const box = this.body.querySelector('[data-signups]');
+    if (!box) return;
+    const list = recentSignups(this.players);
+    box.innerHTML = list.length
+      ? list.map((p) => `<div class="cs-row"><button class="cs-who-btn" data-player-open="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button><span class="muted small">${p.city ? escapeHtml(p.city) : 'sin ciudad'} · ${ago(p.created)}</span></div>`).join('')
+      : '<p class="muted small">Nadie todavía.</p>';
+  }
+
+  async #loadSummaryLog() {
+    const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
+    const box = this.body.querySelector('[data-sumlog]');
+    if (!res || !box || this.section !== 'resumen') return;
+    const log = [...res.log, ...(portal?.log ?? [])].sort((a, b) => b.t - a.t).slice(0, 8);
+    box.innerHTML = log.length
+      ? log.map((l) => `<div class="cs-row"><span><b>${escapeHtml(l.by)}</b> · ${escapeHtml(l.action)}${l.target ? ` · <button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}</span><span class="muted small cs-nowrap">${when(l.t)}</span></div>`).join('')
+      : '<p class="muted small">Aún no hay nada en el registro.</p>';
+  }
+
+  #paintSummaryChat() {
+    const box = this.body.querySelector('[data-sumchat]');
+    if (!box) return;
+    const last = this.chat.slice(-10);
+    box.innerHTML = last.length
+      ? last
+          .map((m) => {
+            const time = new Date(m.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+            const who = m.system ? '' : `<button class="cs-who-btn" data-player-open="${escapeHtml(m.name ?? '')}">${escapeHtml(m.name ?? '')}</button> `;
+            return `<div class="cs-msg${m.system ? ' system' : ''}"><time>${time}</time><div class="cs-mtext">${who}<span>${richText(m.text)}</span></div></div>`;
+          })
+          .join('')
+      : '<p class="muted small">Aún no hay mensajes.</p>';
+  }
+
   // ── Jugadores ────────────────────────────────────────────────────────────────
 
   async #loadPlayers() {
     const res = await this.#call('GET', '/api/admin/players');
     if (!res) return;
     this.players = res.players;
+    const names = this.root.querySelector('#cs-jump-names');
+    if (names) names.innerHTML = this.players.map((p) => `<option value="${escapeHtml(p.name)}">`).join('');
     if (this.section === 'jugadores') this.#paintList();
+    if (this.section === 'resumen') {
+      this.#paintSignups();
+      this.#paintSummaryTop();
+    }
   }
 
   #visiblePlayers() {
@@ -235,6 +324,9 @@ class AdminConsole {
         </div>
         <div class="cs-filters">${FILTERS.map(([id, name]) => `<button class="cs-pill${this.filter === id ? ' on' : ''}" data-filter="${id}">${name}</button>`).join('')}</div>
         <div class="cs-count muted small" data-count></div>
+        <div class="cs-thead" aria-hidden="true">${[['nombre', 'Jugador'], [null, 'Ciudad'], [null, 'Alianza'], ['puntos', 'Puntos'], ['reciente', 'Última vez']]
+          .map(([id, name]) => (id ? `<button class="cs-th${this.sort === id ? ' on' : ''}" data-sort-col="${id}">${name}${this.sort === id ? ' ▾' : ''}</button>` : `<span class="cs-th">${name}</span>`))
+          .join('')}</div>
         <div class="cs-list" data-list></div>
       </div>
       <div class="cs-detail" data-detail>${this.player && this.selected ? this.#playerHtml(this.player) : `<div class="cs-empty"><span>👈</span><p>Elige un jugador para ver su ficha.</p></div>`}</div>
@@ -254,7 +346,10 @@ class AdminConsole {
             <span class="cs-pav">${p.online ? '<i class="cs-dot"></i>' : ''}${escapeHtml(p.name.slice(0, 1).toUpperCase())}</span>
             <span class="cs-pmain"><b>${escapeHtml(p.name)}</b> <span class="cs-flags">${flags(p)}</span>
               <span class="cs-psub">${p.city ? `${escapeHtml(p.city)} ${coords(p.coords)}` : 'sin ciudad'}${p.alliance ? ` · [${escapeHtml(p.alliance)}]` : ''}</span></span>
+            <span class="cs-pcol cs-pcity">${p.city ? `${escapeHtml(p.city)} <span class="muted">${coords(p.coords)}</span>` : '<span class="muted">—</span>'}</span>
+            <span class="cs-pcol cs-pally">${p.alliance ? `[${escapeHtml(p.alliance)}]` : '<span class="muted">—</span>'}</span>
             <span class="cs-pside"><b>${fmtNum(p.score)}</b><span>${p.online ? 'en línea' : ago(p.lastSeen)}</span></span>
+            <span class="cs-pcol cs-pseen${p.online ? ' ok' : ''}">${p.online ? '🟢 en línea' : ago(p.lastSeen)}</span>
           </button>`,
         )
         .join('') || '<p class="muted cs-pad">Nadie con esos filtros.</p>';
@@ -312,25 +407,24 @@ class AdminConsole {
         </div>
         <div class="cs-chips">${badges.join('')}</div>
       </div>`;
+    const group = (title, buttons, cls = '') => (buttons.trim() ? `<div class="cs-tgroup ${cls}"><span class="cs-tlab">${title}</span><div class="cs-actions">${buttons}</div></div>` : '');
     const tools = `<section class="cs-card cs-tools"><h4>Herramientas</h4>
-      <div class="cs-actions">
-        ${c ? `<a class="primary small cs-btn" href="?ver=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">🏝️ Ciudad en 3D</a>` : ''}
-        ${c ? '<button class="ghost small" data-panel="message">✉️ Mensaje</button><button class="ghost small" data-panel="give">🎁 Recursos</button>' : ''}
-        <button class="ghost small" data-panel="note">📝 Nota</button>
+      <div class="cs-tgroups">
+        ${group('Ver', c ? `<a class="ghost small cs-btn" href="?ver=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">🏝️ Ciudad en 3D</a>` : '')}
+        ${group('Hablar', `${c ? '<button class="ghost small" data-panel="message">✉️ Mensaje</button>' : ''}<button class="ghost small" data-panel="note">📝 Nota</button>`)}
+        ${group('Ayudar', `${c ? '<button class="ghost small" data-panel="give">🎁 Recursos</button>' : ''}<button class="ghost small" data-mod="reset">🔑 Contraseña temporal</button><button class="ghost small" data-mod="rename">✏️ Cambiar nombre</button>`)}
+        ${group('Eventos', c ? '<button class="ghost small" data-mod="piratas">🏴‍☠️ Piratas</button><button class="ghost small" data-mod="visitante">🐫 Visitante</button>' : '')}
       </div>
-      <div class="cs-actions">
-        <button class="ghost small" data-mod="mute" data-minutes="60">🔇 1 h</button>
+      ${group(
+        'Sancionar',
+        `<button class="ghost small" data-mod="mute" data-minutes="60">🔇 1 h</button>
         <button class="ghost small" data-mod="mute" data-minutes="1440">🔇 24 h</button>
         <button class="ghost small" data-mod="mute" data-minutes="10080">🔇 7 días</button>
         ${p.mutedUntil ? '<button class="ghost small" data-mod="mute" data-minutes="0">🔈 Quitar silencio</button>' : ''}
         <button class="ghost small" data-mod="kick">🚪 Echar</button>
-        <button class="ghost small${p.banned ? '' : ' danger'}" data-mod="${p.banned ? 'unban' : 'ban'}">${p.banned ? '✅ Readmitir' : '⛔ Suspender'}</button>
-      </div>
-      <div class="cs-actions">
-        <button class="ghost small" data-mod="reset">🔑 Contraseña temporal</button>
-        <button class="ghost small" data-mod="rename">✏️ Cambiar nombre</button>
-        ${c ? '<button class="ghost small" data-mod="piratas">🏴‍☠️ Piratas</button><button class="ghost small" data-mod="visitante">🐫 Visitante</button>' : ''}
-      </div>
+        <button class="small ${p.banned ? 'ghost' : 'danger'}" data-mod="${p.banned ? 'unban' : 'ban'}">${p.banned ? '✅ Readmitir' : '⛔ Suspender'}</button>`,
+        'cs-danger',
+      )}
       <div class="cs-panel" data-panel-box hidden></div>
     </section>`;
     const note = p.note ? `<section class="cs-card cs-note"><h4>📝 Nota de la moderación</h4><p>${escapeHtml(p.note.text)}</p><p class="muted small">${escapeHtml(p.note.by)} · ${when(p.note.t)}</p></section>` : '';
@@ -504,6 +598,7 @@ class AdminConsole {
     this.chat = [...this.chat, ...res.messages].slice(-400);
     this.chatAfter = Math.max(this.chatAfter, ...res.messages.map((m) => m.id));
     if (this.section === 'chat') this.#paintChat(false);
+    if (this.section === 'resumen') this.#paintSummaryChat();
   }
 
   #paintChat(force) {
@@ -592,7 +687,11 @@ class AdminConsole {
     const seasons = Object.entries(WORLD_EVENTS).map(([k, e]) => `<option value="${k}">${e.icon} ${e.name}</option>`).join('');
     const themes = Object.entries(FEAT_THEMES).map(([k, t]) => `<option value="${k}">${t.icon} ${t.name ?? k}</option>`).join('');
     const visitors = Object.entries(VISITORS).map(([k, v]) => `<option value="${k}">${v.icon} ${v.name ?? k}</option>`).join('');
-    this.body.innerHTML = `<div class="cs-pad cs-grid">
+    // (los avisos por correo: el vigente a la vista y los antiguos plegados)
+    const mailRow = ([k, name]) => `<div class="cs-row"><span>${name}</span><span class="cs-nowrap"><button class="ghost small" data-mail="${k}" data-test="1">Prueba</button> <button class="danger small" data-mail="${k}">Enviar</button></span></div>`;
+    const [current, ...older] = [['aplazamiento', 'Aplazamiento de la reapertura del 21 de diciembre'], ['cierre', 'Cierre por mantenimiento (viernes 11)'], ['reapertura', 'Reapertura de octubre'], ['retraso', 'Retraso de la reapertura de octubre']];
+    this.body.innerHTML = `<div class="cs-pad cs-server">
+      <div class="cs-col">
       <section class="cs-card"><h4>🛠️ Mantenimiento</h4>
         <p>${i?.maintenance ? `<span class="bad">Cerrado</span> · ${escapeHtml(i.maintenance)}` : '<span class="ok">Abierto</span> · los jugadores pueden entrar.'}</p>
         ${i?.scheduledClose ? `<p class="muted small">⏰ Cierre programado: ${when(i.scheduledClose)}</p>` : ''}
@@ -604,7 +703,14 @@ class AdminConsole {
       <section class="cs-card"><h4>📢 Anuncio para todos</h4>
         <form data-form="broadcast" class="stack"><textarea name="text" rows="3" maxlength="300" required placeholder="Lo verán todos en el chat, resaltado"></textarea><button class="primary small">Publicar</button></form>
       </section>
-      <section class="cs-card cs-wide"><h4>🌍 Eventos</h4>
+      <section class="cs-card"><h4>✉️ Correos a todos</h4>
+        <p class="muted small">«Prueba» te llega solo a ti; «Enviar», a todas las cuentas (no se repite en 12 h).</p>
+        ${mailRow(current)}
+        <details class="cs-older"><summary class="muted small">Avisos anteriores (${older.length})</summary>${older.map(mailRow).join('')}</details>
+      </section>
+      </div>
+      <div class="cs-col">
+      <section class="cs-card"><h4>🌍 Eventos</h4>
         <form data-form="season" class="cs-inline"><span class="cs-lab">Temporada</span><select name="id">${seasons}</select><input name="hours" type="number" min="0.1" max="72" step="0.5" value="6" title="Horas" /><button class="ghost small">Empezar</button><button class="ghost small" name="off" value="1">⏹️ Terminar</button></form>
         <form data-form="feat" class="cs-inline"><span class="cs-lab">Gesta</span><select name="theme">${themes}</select><input name="site" placeholder="Continente (opcional)" /><input name="minutes" type="number" min="1" placeholder="Min. de presagios" /><button class="ghost small">Lanzar</button></form>
         <form data-form="horde" class="cs-inline"><span class="cs-lab">Horda</span><input name="site" placeholder="Continente (opcional)" /><button class="ghost small">🔥 Lanzar</button></form>
@@ -612,13 +718,8 @@ class AdminConsole {
         <datalist id="cs-names">${this.players.map((p) => `<option value="${escapeHtml(p.name)}">`).join('')}</datalist>
         <div class="cs-actions"><button class="ghost small" data-event="kraken">🐙 Despertar al Kraken</button><button class="ghost small" data-event="competicion">🏅 Terminar la competición semanal</button></div>
       </section>
-      <section class="cs-card"><h4>✉️ Correos a todos</h4>
-        <p class="muted small">«Prueba» te llega solo a ti; «Enviar», a todas las cuentas (no se repite en 12 h).</p>
-        ${[['aplazamiento', 'Aplazamiento de la reapertura del 21 de diciembre'], ['cierre', 'Cierre por mantenimiento (viernes 11)'], ['reapertura', 'Reapertura de octubre'], ['retraso', 'Retraso de la reapertura de octubre']]
-          .map(([k, name]) => `<div class="cs-row"><span>${name}</span><span class="cs-nowrap"><button class="ghost small" data-mail="${k}" data-test="1">Prueba</button> <button class="danger small" data-mail="${k}">Enviar</button></span></div>`)
-          .join('')}
-      </section>
       <section class="cs-card"><h4>🏚️ Abandonos</h4><p class="muted small">Las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con el día y la hora.</p><button class="ghost small" data-action="abandons">Ver la lista</button></section>
+      </div>
       <details class="cs-card cs-wide"><summary><b>⌨️ Comandos del chat</b></summary>${adminCommandRows().map(([c, t]) => `<div class="cs-row small"><span>${c}</span><span>${t}</span></div>`).join('')}</details>
     </div>`;
   }
@@ -649,6 +750,16 @@ class AdminConsole {
   async #click(e) {
     const t = e.target;
     if (t === this.modal || t.closest('#modal [data-action="close-modal"]')) return this.closeModal();
+    const go = t.closest('[data-goto]')?.dataset.goto;
+    if (go) {
+      const [where, what] = go.split(':');
+      if (where === 'moderacion') this.modTab = what;
+      else if (what === 'alta') {
+        this.sort = 'alta';
+        this.filter = 'todos';
+      } else if (what === 'conectados') this.filter = 'conectados';
+      return this.show(where);
+    }
     const section = t.closest('[data-section]')?.dataset.section;
     if (section) {
       if (section === 'jugadores' && this.section === 'jugadores' && !WIDE.matches) this.#closePlayer();
@@ -661,6 +772,17 @@ class AdminConsole {
     }
     if (t.closest('[data-action="universes"]')) return goUniverse(null);
     if (t.closest('[data-action="back"]')) return this.#closePlayer();
+    const col = t.closest('[data-sort-col]')?.dataset.sortCol;
+    if (col) {
+      this.sort = col;
+      const sel = this.body.querySelector('[data-sort]');
+      if (sel) sel.value = col;
+      for (const b of this.body.querySelectorAll('[data-sort-col]')) {
+        b.classList.toggle('on', b.dataset.sortCol === col);
+        b.textContent = b.textContent.replace(' ▾', '') + (b.dataset.sortCol === col ? ' ▾' : '');
+      }
+      return this.#paintList();
+    }
     const filter = t.closest('[data-filter]')?.dataset.filter;
     if (filter) {
       this.filter = filter;
@@ -759,6 +881,10 @@ class AdminConsole {
   #change(e) {
     if (e.target.matches('[data-sort]')) {
       this.sort = e.target.value;
+      for (const b of this.body.querySelectorAll('[data-sort-col]')) {
+        b.classList.toggle('on', b.dataset.sortCol === this.sort);
+        b.textContent = b.textContent.replace(' ▾', '') + (b.dataset.sortCol === this.sort ? ' ▾' : '');
+      }
       this.#paintList();
     }
   }
@@ -770,6 +896,16 @@ class AdminConsole {
     const data = Object.fromEntries(new FormData(form, e.submitter));
     const name = this.player?.name;
     switch (form.dataset.form) {
+      case 'jump': {
+        const q = String(data.name ?? '').trim().toLowerCase();
+        if (!q) return;
+        const p = this.players.find((x) => x.name.toLowerCase() === q) ?? this.players.find((x) => x.name.toLowerCase().startsWith(q));
+        if (!p) return this.toast(`No hay nadie llamado «${data.name}».`, 'error');
+        form.reset();
+        this.selected = p.name;
+        this.player = null;
+        return this.show('jugadores');
+      }
       case 'say': {
         const input = form.querySelector('input');
         const text = input.value.trim();
