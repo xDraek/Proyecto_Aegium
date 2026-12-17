@@ -7230,7 +7230,8 @@ kbd {
 .dialog {
   position: fixed;
   inset: 0;
-  z-index: 150;
+  /* Por encima de todo, también de la consola de gestión (1000) y de sus ventanas (1050) */
+  z-index: 1200;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
