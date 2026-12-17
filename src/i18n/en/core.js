@@ -121,6 +121,7 @@ export default {
   "es el correo de una cuenta, te llegará un enlace para poner otra contraseña. Vale durante 1 hora.": "is an account's email, you'll get a link to set a new password. It's valid for 1 hour.",
   "Servidor en mantenimiento": "Server under maintenance",
   "El servidor está en mantenimiento hasta nuevo aviso. Volvemos pronto.": "The server is under maintenance until further notice. We'll be back soon.",
+  "Aegium sigue cerrado por mantenimiento mientras terminamos el gran parche con muchas novedades. La reapertura se retrasa hasta nuevo aviso: os avisaremos por correo de la nueva fecha. Habrá wipe: el mundo empezará de cero y tu cuenta se conserva.": "Aegium is still closed for maintenance while we finish the big patch with lots of new things. The reopening is delayed until further notice: we'll let you know the new date by email. There will be a wipe: the world will start from scratch and your account is kept.",
   "Todavía no hay nadie. ¡Sé el primero en fundar una ciudad!": "Nobody here yet. Be the first to found a city!",
   "capitanes": "captains",
   "en línea": "online",

@@ -245,6 +245,9 @@ export class WorldServer {
     const m = String(process.env.MAINTENANCE ?? '').toLowerCase();
     if (m === 'on' && !this.meta.maintenance) this.meta.maintenance = { since: Date.now(), text: '' };
     if (m === 'off') this.meta.maintenance = null;
+    // MAINTENANCE_TEXT cambia el aviso de un mantenimiento en curso (p. ej. para retrasar la reapertura)
+    const mt = String(process.env.MAINTENANCE_TEXT ?? '').trim();
+    if (mt && this.meta.maintenance) this.meta.maintenance.text = mt.slice(0, 300);
     this.#grantFounders();
     this.memberOf = new Map();
     for (const a of Object.values(this.meta.alliances)) for (const uid of a.members) this.memberOf.set(uid, a.id);
