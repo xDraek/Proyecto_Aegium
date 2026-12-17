@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recentSignups, summaryTiles } from '../src/ui/consoleSummary.js';
+import { icon } from '../src/ui/consoleIcons.js';
+import { pendingItems, playerLog, recentSignups, summaryTiles } from '../src/ui/consoleSummary.js';
 
 const NOW = Date.UTC(2026, 11, 18, 12);
 const HOUR = 3_600_000;
@@ -40,4 +41,40 @@ test('las últimas altas van de la más reciente a la más antigua', () => {
     recentSignups(players, NOW, 2).map((p) => p.name),
     ['Nuevo', 'Novato'],
   );
+});
+
+test('pendingItems junta denuncias y correos sin leer por fecha y deja los bots al final', () => {
+  const items = pendingItems({
+    reports: [{ thread: 1, post: 2, t: 100, author: 'a' }],
+    mail: [
+      { id: 7, t: 300, read: false },
+      { id: 8, t: 400, read: true },
+    ],
+    bots: [{ name: 'x', why: [] }],
+  });
+  assert.deepEqual(
+    items.map((i) => i.key),
+    ['m:7', 'r:1:2', 'b:x'],
+  );
+  assert.deepEqual(
+    items.map((i) => i.kind),
+    ['mail', 'report', 'bot'],
+  );
+});
+
+test('pendingItems sin datos da una lista vacía', () => {
+  assert.deepEqual(pendingItems({}), []);
+});
+
+test('playerLog filtra por objetivo sin mayúsculas y ordena', () => {
+  const log = [{ target: 'Ana', t: 1 }, { target: 'ana', t: 5 }, { target: 'Bob', t: 9 }, { t: 3 }];
+  assert.deepEqual(
+    playerLog(log, 'ANA').map((l) => l.t),
+    [5, 1],
+  );
+});
+
+test('icon da un svg o nada', () => {
+  assert.match(icon('users'), /^<svg[^>]*aria-hidden="true"/);
+  assert.equal(icon('nope'), '');
 });

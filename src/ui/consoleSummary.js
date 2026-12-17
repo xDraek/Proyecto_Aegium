@@ -28,3 +28,22 @@ export function recentSignups(players = [], now = Date.now(), max = 6) {
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
     .slice(0, max);
 }
+
+/**
+ * La bandeja de pendientes del Resumen: las denuncias del foro y los correos sin leer del buzón, del
+ * más reciente al más antiguo, y después los posibles bots (no tienen fecha). Cada uno lleva `kind`
+ * ('report' | 'mail' | 'bot') y una `key` única.
+ */
+export function pendingItems({ reports = [], mail = [], bots = [] } = {}) {
+  const dated = [
+    ...reports.map((r) => ({ ...r, kind: 'report', key: `r:${r.thread}:${r.post}` })),
+    ...mail.filter((m) => !m.read).map((m) => ({ ...m, kind: 'mail', key: `m:${m.id}` })),
+  ].sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+  return [...dated, ...bots.map((b) => ({ ...b, kind: 'bot', key: `b:${b.name}` }))];
+}
+
+/** Lo del registro de moderación que va dirigido a un jugador, de lo más nuevo a lo más viejo. */
+export function playerLog(log = [], name = '') {
+  const n = String(name).toLowerCase();
+  return log.filter((l) => l.target && String(l.target).toLowerCase() === n).sort((a, b) => (b.t ?? 0) - (a.t ?? 0));
+}
