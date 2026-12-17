@@ -1,10 +1,12 @@
 // Los universos: mundos aparte con una sola cuenta para todos (como en OGame o Ikariam).
 //
 // El servidor de siempre funciona en uno de tres papeles (variable AEGIUM_ROLE):
-// - «solo» (por defecto): un único mundo con sus cuentas, como antes. Lo usan las pruebas.
-// - «portal»: las cuentas, el foro, las suspensiones, el Fundador, el mantenimiento y los correos a
-//   todos. No tiene mundo: arranca cada universo como un proceso aparte y le pasa lo que le toca
-//   (/alfa/api/… y /alfa/ws), diciéndole quién es el jugador.
+// - «solo»: un único mundo con sus cuentas, como antes. Es el papel por defecto de `WorldServer`
+//   cuando se crea a mano, así que lo usan las pruebas y los scripts.
+// - «portal» (por defecto al arrancar `server/index.js`): las cuentas, el foro, las suspensiones,
+//   el Fundador, el mantenimiento y los correos a todos. No tiene mundo: arranca cada
+//   universo como un proceso aparte y le pasa lo que le toca (/alfa/api/… y /alfa/ws), diciéndole
+//   quién es el jugador.
 // - «universe»: un mundo (su ciudad, sus alianzas, su chat…) con su propia base de datos. Lee las
 //   cuentas de la del portal y se fía de quien le dice el portal que es el jugador.
 
