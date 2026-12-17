@@ -151,6 +151,24 @@ export const MAILS = {
       foot: 'Recibes este aviso porque tienes una cuenta en Aegium.',
     }),
   }),
+  // Aviso a todos los jugadores: la reapertura del 21 de diciembre se aplaza sin fecha (ver /correo-aplazamiento)
+  aplazamiento: ({ username, link }) => ({
+    subject: 'Aegium: aplazamos la reapertura del 21 de diciembre',
+    ...template({
+      title: `Hola, ${username}`,
+      preheader: 'La reapertura del lunes 21 de diciembre se aplaza hasta nuevo aviso. Te avisaremos de la nueva fecha.',
+      lines: [
+        'Aegium <b>no abrirá el lunes 21 de diciembre</b>, como teníamos previsto: aplazamos la reapertura <b>hasta nuevo aviso</b>.',
+        'Seguimos terminando el <b>gran parche con muchas novedades</b> y queremos que esté a punto antes de abrir.',
+        'En cuanto tengamos la nueva fecha, <b>te avisaremos por correo</b>.',
+        'Todo lo demás sigue igual: <b>habrá wipe</b> y el mundo empezará de cero, y tu cuenta se conserva, con el mismo nombre, contraseña y correo.',
+        'Perdona las molestias y gracias por tu paciencia.',
+      ],
+      button: 'Ir a Aegium',
+      link,
+      foot: 'Recibes este aviso porque tienes una cuenta en Aegium.',
+    }),
+  }),
   registro: ({ username, link }) => ({
     subject: 'Confirma tu cuenta de Aegium',
     ...template({

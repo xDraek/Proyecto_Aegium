@@ -614,7 +614,7 @@ class AdminConsole {
       </section>
       <section class="cs-card"><h4>✉️ Correos a todos</h4>
         <p class="muted small">«Prueba» te llega solo a ti; «Enviar», a todas las cuentas (no se repite en 12 h).</p>
-        ${[['cierre', 'Cierre por mantenimiento (viernes 11)'], ['reapertura', 'Reapertura de octubre'], ['retraso', 'Retraso de la reapertura de octubre']]
+        ${[['aplazamiento', 'Aplazamiento de la reapertura del 21 de diciembre'], ['cierre', 'Cierre por mantenimiento (viernes 11)'], ['reapertura', 'Reapertura de octubre'], ['retraso', 'Retraso de la reapertura de octubre']]
           .map(([k, name]) => `<div class="cs-row"><span>${name}</span><span class="cs-nowrap"><button class="ghost small" data-mail="${k}" data-test="1">Prueba</button> <button class="danger small" data-mail="${k}">Enviar</button></span></div>`)
           .join('')}
       </section>

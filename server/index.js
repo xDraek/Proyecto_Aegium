@@ -399,7 +399,7 @@ async function handleAdmin(req, res, route, url, uid) {
     }
     else if (sub === 'mail-all') {
       // Un aviso por correo (el cierre, la reapertura o su retraso): «prueba», solo al moderador; si no, a todas las cuentas
-      const kind = ['reapertura', 'retraso', 'cierre'].includes(body.kind) ? body.kind : 'reapertura';
+      const kind = ['reapertura', 'retraso', 'cierre', 'aplazamiento'].includes(body.kind) ? body.kind : 'reapertura';
       const list = world.mailingList(uid, { test: body.test === true, kind });
       const link = publicUrl(req);
       let sent = 0;

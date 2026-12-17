@@ -20,6 +20,7 @@ export function adminCommandRows() {
     [code('/anuncio texto'), '📢 Un anuncio para todos.'],
     [code('/mantenimiento on|off [aviso]'), '🛠️ Cierra o abre el juego.'],
     [code('/correo-cierre prueba|enviar'), '✉️ El aviso por correo del cierre por mantenimiento: «prueba» te llega solo a ti; «enviar», a todos los jugadores (una vez cada 12 h).'],
+    [code('/correo-aplazamiento prueba|enviar'), '✉️ El aviso por correo de que la reapertura del 21 de diciembre se aplaza hasta nuevo aviso.'],
     [code('/correo-reapertura prueba|enviar'), '✉️ El aviso por correo de la reapertura de octubre (domingo 25, 18:00, con wipe).'],
     [code('/correo-retraso prueba|enviar'), '✉️ El aviso por correo de que la reapertura de octubre se retrasaba a las 21:00.'],
   ];
@@ -80,7 +81,7 @@ export async function adminCommand(text, ui) {
     return true;
   }
   // /correo-cierre (o -reapertura, -retraso) prueba: solo a ti; … enviar: a todos los jugadores
-  if (/^\/correo-(reapertura|retraso|cierre)(\s|$)/i.test(text)) {
+  if (/^\/correo-(reapertura|retraso|cierre|aplazamiento)(\s|$)/i.test(text)) {
     const [cmd, arg] = text.split(/\s+/);
     const kind = cmd.slice(8).toLowerCase();
     const mode = arg?.toLowerCase();
