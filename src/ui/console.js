@@ -106,6 +106,7 @@ class AdminConsole {
     this.modTab = 'denuncias';
     this.info = null;
     this.pendingDrawer = null;
+    this.inboxSeq = 0;
   }
 
   mount() {
@@ -124,7 +125,7 @@ class AdminConsole {
     root.id = 'console';
     root.innerHTML = `
       <aside class="cs-side">
-        <div class="cs-brand"><span class="cs-logo">A</span><span class="cs-brand-txt"><b>Aegium</b><span>Gestión${uniName ? ` · ${uniName}` : ''}</span></span></div>
+        <div class="cs-brand"><img class="cs-brand-logo" src="/ui/logo-v2.webp" alt="Aegium" width="900" height="657" /><span class="cs-brand-sub">Consola de gestión${uniName ? ` · ${uniName}` : ''}</span></div>
         <nav class="cs-nav" aria-label="Secciones">${side}</nav>
         <div class="cs-who">
           <span class="cs-me"><span class="cs-me-av" data-me-av>·</span><span class="cs-me-txt"><b data-me>…</b><span>Moderador</span></span></span>
@@ -134,7 +135,7 @@ class AdminConsole {
       </aside>
       <div class="cs-main">
         <header class="cs-top">
-          <div class="cs-brand-sm"><span class="cs-logo">A</span></div>
+          <div class="cs-brand-sm"><img src="/ui/icono-v2.png" alt="Aegium" width="30" height="30" /></div>
           <h1 class="cs-title" data-title></h1>
           <div class="cs-status" data-status></div>
           <form class="cs-jump cs-search" data-form="jump" role="search">${icon('search', 16)}<input name="name" data-jump list="cs-jump-names" autocomplete="off" placeholder="Ir a la ficha de…" aria-label="Ir a la ficha de un jugador" /><span class="cs-kbd">/</span><datalist id="cs-jump-names"></datalist></form>
@@ -210,7 +211,8 @@ class AdminConsole {
       return this.closeModal();
     }
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '');
-    if (e.key === '/' && !typing && WIDE.matches) {
+    const covered = this.overlay.innerHTML || !this.modal.hidden || document.querySelector('.dialog');
+    if (e.key === '/' && !typing && !covered && WIDE.matches) {
       e.preventDefault();
       this.root.querySelector('[data-jump]')?.focus();
     }
@@ -299,7 +301,8 @@ class AdminConsole {
     this.#paintSummaryTop();
     this.#paintSignups();
     this.#loadSummaryLog();
-    this.#loadInbox();
+    // (al entrar en la consola la pide #refreshInfo, cuando llega el estado)
+    if (this.info) this.#loadInbox();
     this.#fetchChat().then(() => this.#paintSummaryChat());
     this.#paintSummaryChat();
   }
@@ -358,10 +361,11 @@ class AdminConsole {
   async #loadInbox() {
     const box = this.body.querySelector('[data-inbox-list]');
     if (!box) return;
+    const seq = ++this.inboxSeq;
     const get = (path) => api('GET', path).catch(() => null);
     const [reports, inbox, bots] = await Promise.all([get('/api/admin/reports'), get('/api/admin/inbox'), get('/api/admin/bots')]);
     const now = this.body.querySelector('[data-inbox-list]');
-    if (!now || this.section !== 'resumen') return;
+    if (!now || this.section !== 'resumen' || seq !== this.inboxSeq) return;
     if (!reports && !inbox && !bots) {
       now.innerHTML = '<div class="cs-allclear">No se ha podido cargar. Se volverá a intentar en un momento.</div>';
       return;
@@ -372,7 +376,7 @@ class AdminConsole {
     const shown = items.slice(0, 8);
     now.innerHTML = items.length
       ? shown.map((it) => this.#itemHtml(it)).join('') +
-        (items.length > shown.length ? `<div class="cs-allclear"><button class="cs-link" data-goto="moderacion:denuncias">Ver las ${items.length - shown.length} restantes en Moderación</button></div>` : '')
+        (items.length > shown.length ? `<div class="cs-allclear"><button class="cs-link" data-goto="moderacion:${{ report: 'denuncias', mail: 'buzon', bot: 'bots' }[items[shown.length].kind]}">Ver las ${items.length - shown.length} restantes en Moderación</button></div>` : '')
       : `<div class="cs-allclear"><span class="cs-item-ico">${icon('check', 18)}</span><span><b>Nada pendiente.</b><br /><span class="small">Sin denuncias, correos sin leer ni posibles bots.</span></span></div>`;
   }
 
@@ -583,7 +587,7 @@ class AdminConsole {
           ${c ? btn('Recursos', 'data-drawer="give"', { ic: 'gift' }) : ''}
           <span class="cs-menuwrap">${btn(`Más ${icon('chevron', 14)}`, 'data-action="more" aria-haspopup="menu" aria-expanded="false"', { ic: 'more' })}</span>
           <span class="cs-sep"></span>
-          ${btn(p.banned ? 'Suspendido' : 'Sancionar', 'data-action="sanction"', { kind: 'danger', ic: 'ban' })}
+          ${btn('Sancionar', 'data-action="sanction"', { kind: 'danger', ic: 'ban' })}
         </div>
         <nav class="cs-tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" class="${tab === id ? 'on' : ''}" aria-selected="${tab === id}" data-tab="${id}">${name}${id === 'moderacion' && (p.note || p.bot) ? `<span class="cs-n">${(p.note ? 1 : 0) + (p.bot ? 1 : 0)}</span>` : ''}</button>`).join('')}</nav>
       </div>
@@ -1007,9 +1011,9 @@ class AdminConsole {
 
   /** Tras resolver algo de la bandeja o de Moderación: se vuelve a pedir lo que se ve. */
   #afterResolve() {
+    // (en el Resumen, #refreshInfo ya vuelve a pedir la bandeja)
     this.#refreshInfo();
-    if (this.section === 'resumen') this.#loadInbox();
-    else if (this.section === 'moderacion') this.#renderModeration();
+    if (this.section === 'moderacion') this.#renderModeration();
   }
 
   // ── Eventos de la página ────────────────────────────────────────────────────
@@ -1018,8 +1022,9 @@ class AdminConsole {
     const t = e.target;
     if (t === this.modal || t.closest('#modal [data-action="close-modal"]')) return this.closeModal();
     if (t.closest('[data-action="close-overlay"]')) return this.#closeOverlay();
-    // (un clic fuera del menú «Más» lo cierra)
+    // (un clic fuera del menú «Más» lo cierra, y también el enlace de dentro, después de abrirse)
     if (!t.closest('.cs-menuwrap')) this.#closeMenu();
+    if (t.closest('.cs-menu a')) return setTimeout(() => this.#closeMenu());
     const go = t.closest('[data-goto]')?.dataset.goto;
     if (go) {
       const [where, what] = go.split(':');
