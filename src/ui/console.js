@@ -256,6 +256,7 @@ class AdminConsole {
   show(section) {
     this.section = section;
     this.#closeOverlay();
+    if (section !== 'jugadores') this.pendingDrawer = null;
     for (const b of this.root.querySelectorAll('[data-section]')) b.setAttribute('aria-current', String(b.dataset.section === section));
     this.root.querySelector('[data-title]').textContent = SECTIONS.find(([id]) => id === section)?.[2] ?? '';
     this.body.scrollTop = 0;
@@ -285,7 +286,7 @@ class AdminConsole {
       <div class="cs-tiles" data-tiles></div>
       <div class="cs-sumgrid">
         <div class="cs-sumcol">
-          ${card('Pendiente', 'inbox', '<div class="cs-inbox" data-inbox><div class="cs-allclear muted">Cargando…</div></div>', { flush: true, more: '<span class="muted small" data-inbox-n></span>' })}
+          ${card('Pendiente', 'inbox', '<div class="cs-inbox" data-inbox-list><div class="cs-allclear muted">Cargando…</div></div>', { flush: true, more: '<span class="muted small" data-inbox-n></span>' })}
           ${card('Chat reciente', 'chat', '<div data-sumchat><p class="muted small">Cargando…</p></div>', { cls: 'cs-sum-chat', more: `<button class="cs-link" data-section="chat">Abrir el chat ${icon('back', 14).replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>` })}
         </div>
         <div class="cs-sumcol">
@@ -355,11 +356,11 @@ class AdminConsole {
 
   /** La bandeja de pendientes: denuncias, buzón sin leer y posibles bots, juntos y resolubles aquí. */
   async #loadInbox() {
-    const box = this.body.querySelector('[data-inbox]');
+    const box = this.body.querySelector('[data-inbox-list]');
     if (!box) return;
     const get = (path) => api('GET', path).catch(() => null);
     const [reports, inbox, bots] = await Promise.all([get('/api/admin/reports'), get('/api/admin/inbox'), get('/api/admin/bots')]);
-    const now = this.body.querySelector('[data-inbox]');
+    const now = this.body.querySelector('[data-inbox-list]');
     if (!now || this.section !== 'resumen') return;
     if (!reports && !inbox && !bots) {
       now.innerHTML = '<div class="cs-allclear">No se ha podido cargar. Se volverá a intentar en un momento.</div>';
@@ -458,6 +459,7 @@ class AdminConsole {
       <div class="cs-detail" data-detail>${this.player && this.selected ? this.#playerHtml(this.player) : this.#noPlayer()}</div>
     </div>`;
     this.#paintList();
+    if (this.player && this.selected && this.#tabOf(this.player) === 'moderacion') this.#loadPlayerLog();
   }
 
   #noPlayer() {
@@ -498,6 +500,7 @@ class AdminConsole {
 
   async #openPlayer(name) {
     if (this.selected !== name) this.#closeOverlay();
+    if (this.pendingDrawer && this.pendingDrawer.name !== name) this.pendingDrawer = null;
     this.selected = name;
     if (this.section !== 'jugadores') return this.show('jugadores');
     if (!WIDE.matches) this.body.querySelector('.cs-split')?.classList.add('detail');
@@ -505,6 +508,7 @@ class AdminConsole {
     const detail = this.body.querySelector('[data-detail]');
     if (detail && this.player?.name !== name) detail.innerHTML = `<div class="cs-empty"><p class="muted">Cargando la ficha de ${escapeHtml(name)}…</p></div>`;
     const p = await this.#call('GET', `/api/admin/player?name=${encodeURIComponent(name)}`);
+    if (!p && this.pendingDrawer?.name === name) this.pendingDrawer = null;
     if (!p || this.selected !== name || this.section !== 'jugadores') return;
     // (si es el mismo jugador, tras una acción: se queda donde estaba)
     const same = this.player?.name === p.name;
@@ -514,10 +518,10 @@ class AdminConsole {
       const keep = same ? box.scrollTop : 0;
       box.innerHTML = this.#playerHtml(p);
       box.scrollTop = keep;
-      if (this.tab === 'moderacion') this.#loadPlayerLog();
+      if (this.#tabOf(p) === 'moderacion') this.#loadPlayerLog();
     }
     // (desde «Contestar» en el buzón: el cajón del mensaje, con el asunto puesto)
-    if (this.pendingDrawer) {
+    if (this.pendingDrawer?.name === name) {
       const { kind, subject } = this.pendingDrawer;
       this.pendingDrawer = null;
       this.#drawer(kind);
@@ -541,10 +545,15 @@ class AdminConsole {
     return TABS.filter(([, , city]) => !city || p.city);
   }
 
+  /** La pestaña que se ve: la elegida si este jugador la tiene; si no, Resumen (sin olvidar la elegida). */
+  #tabOf(p) {
+    return this.#tabsFor(p).some(([id]) => id === this.tab) ? this.tab : 'resumen';
+  }
+
   #playerHtml(p) {
     const c = p.city;
     const tabs = this.#tabsFor(p);
-    if (!tabs.some(([id]) => id === this.tab)) this.tab = 'resumen';
+    const tab = this.#tabOf(p);
     const chips = [
       p.admin ? chip('Moderador', 'info', 'shield') : '',
       p.banned ? chip(`Suspendido${p.banned.reason ? `: ${escapeHtml(p.banned.reason)}` : ''}`, 'bad', 'ban') : '',
@@ -576,7 +585,7 @@ class AdminConsole {
           <span class="cs-sep"></span>
           ${btn(p.banned ? 'Suspendido' : 'Sancionar', 'data-action="sanction"', { kind: 'danger', ic: 'ban' })}
         </div>
-        <nav class="cs-tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" class="${this.tab === id ? 'on' : ''}" aria-selected="${this.tab === id}" data-tab="${id}">${name}${id === 'moderacion' && (p.note || p.bot) ? `<span class="cs-n">${(p.note ? 1 : 0) + (p.bot ? 1 : 0)}</span>` : ''}</button>`).join('')}</nav>
+        <nav class="cs-tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" class="${tab === id ? 'on' : ''}" aria-selected="${tab === id}" data-tab="${id}">${name}${id === 'moderacion' && (p.note || p.bot) ? `<span class="cs-n">${(p.note ? 1 : 0) + (p.bot ? 1 : 0)}</span>` : ''}</button>`).join('')}</nav>
       </div>
       <div class="cs-tabbody" data-tabbody>${this.#tabHtml(p)}</div>`;
   }
@@ -597,7 +606,7 @@ class AdminConsole {
     const chat = p.chat?.length
       ? p.chat.slice().reverse().map((m) => `<div class="cs-row plain"><span>${escapeHtml(m.text)}</span><span class="muted small cs-nowrap">${when(m.t)}</span></div>`).join('')
       : '<p class="muted small">No ha escrito nada en el chat últimamente.</p>';
-    switch (this.tab) {
+    switch (this.#tabOf(p)) {
       case 'ciudad':
         return `<div class="cs-dgrid">
           ${card('Edificios', 'home', `<div class="cs-tags">${tags(Object.entries(c.buildings), BUILDINGS)}</div>`, { cls: 'cs-wide' })}
@@ -657,7 +666,7 @@ class AdminConsole {
     const name = this.player?.name;
     const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
     const box = this.body.querySelector('[data-plog]');
-    if (!box || this.player?.name !== name || this.tab !== 'moderacion') return;
+    if (!box || this.player?.name !== name || this.#tabOf(this.player) !== 'moderacion') return;
     if (!res) {
       box.innerHTML = '<p class="muted small">No se ha podido cargar el registro.</p>';
       return;
@@ -1094,7 +1103,7 @@ class AdminConsole {
       // (también si falló: puede que otro moderador ya la resolviera)
       return this.#afterResolve();
     }
-    const ib = t.closest('[data-inbox]');
+    const ib = t.closest('button[data-inbox]');
     if (ib) {
       if (ib.dataset.inbox === 'delete' && !(await askConfirm('¿Borrar este mensaje del buzón?', { title: 'Borrar', icon: '🗑️', ok: 'Borrar', danger: true }))) return;
       await this.#call('POST', '/api/admin/inbox', { id: Number(ib.dataset.id), op: ib.dataset.inbox });
@@ -1102,7 +1111,7 @@ class AdminConsole {
     }
     const reply = t.closest('[data-reply]');
     if (reply) {
-      this.pendingDrawer = { kind: 'message', subject: `Re: ${reply.dataset.subject.replace(/^🛠️\s*/, '')}`.slice(0, 70) };
+      this.pendingDrawer = { kind: 'message', name: reply.dataset.reply, subject: `Re: ${reply.dataset.subject.replace(/^🛠️\s*/, '')}`.slice(0, 70) };
       this.selected = reply.dataset.reply;
       this.player = null;
       if (this.section === 'jugadores') return this.#openPlayer(this.selected);
