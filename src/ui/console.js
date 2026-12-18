@@ -2,37 +2,38 @@ import { BUILDINGS, FEAT_THEMES, GODS, MISSION_TYPES, RELICS, RESEARCH, RESOURCE
 import { api, setToken } from '../net/api.js';
 import { goUniverse, universeId } from '../net/universe.js';
 import { abandonForecastHtml, adminCommand, adminCommandRows } from './adminCommands.js';
-import { recentSignups, summaryTiles } from './consoleSummary.js';
+import { icon } from './consoleIcons.js';
+import { pendingItems, playerLog, recentSignups, summaryTiles } from './consoleSummary.js';
 import { askConfirm, askPrompt } from './dialog.js';
 import { escapeHtml, fmtAgo, fmtNum, resIcons, richText, unitList } from './format.js';
 import { openStats } from './stats.js';
 import { WorldMap } from './worldMap.js';
+import './console.css';
 
-// La consola de gestión: lo que ve la cuenta de un moderador (no necesita ciudad). Secciones: los
-// jugadores (lista y ficha, con su ciudad en 3D y todas las herramientas), el mapa de todo el
-// servidor, todo el chat (también el de alianzas y gestas, con los comandos), la moderación
-// (denuncias del foro, buzón, sospechosos de bot y el registro de lo que hace cada moderador), el
-// servidor (mantenimiento, anuncios, eventos, correos) y las estadísticas. En el ordenador, menú a
-// la izquierda, un resumen de portada (lo que pide atención), el buscador arriba y los jugadores en
-// tabla junto a la ficha; en el móvil, barra abajo y una cosa cada vez (sin el resumen).
+// La consola de gestión: lo que ve la cuenta de un moderador (no necesita ciudad). Aspecto de panel
+// profesional (console.css, iconos de consoleIcons.js) y secciones por grupos: el resumen con la
+// bandeja de lo pendiente (denuncias, buzón y posibles bots, que se resuelven allí mismo), los
+// jugadores (tabla y ficha por pestañas, con una barra de acciones, el cuadro de sanciones y un cajón
+// a la derecha para escribir), todo el chat, la moderación, el mapa, las estadísticas y el servidor.
+// En el móvil, barra abajo y una cosa cada vez (sin el resumen).
 
-// (con su nombre corto, para la barra de abajo del móvil)
+// [id, icono, nombre, nombre corto (barra del móvil), grupo del menú]
 const SECTIONS = [
-  ['resumen', '🏠', 'Resumen', 'Resumen'],
-  ['jugadores', '👥', 'Jugadores', 'Jugadores'],
-  ['mapa', '🌍', 'Mapa', 'Mapa'],
-  ['chat', '💬', 'Chat', 'Chat'],
-  ['moderacion', '🛡️', 'Moderación', 'Moderar'],
-  ['servidor', '🛠️', 'Servidor', 'Servidor'],
-  ['estadisticas', '📊', 'Estadísticas', 'Datos'],
+  ['resumen', 'home', 'Resumen', 'Inicio', 'General'],
+  ['jugadores', 'users', 'Jugadores', 'Jugadores', 'Comunidad'],
+  ['chat', 'chat', 'Chat', 'Chat', 'Comunidad'],
+  ['moderacion', 'shield', 'Moderación', 'Moderar', 'Comunidad'],
+  ['mapa', 'map', 'Mapa', 'Mapa', 'Mundo'],
+  ['estadisticas', 'chart', 'Estadísticas', 'Datos', 'Mundo'],
+  ['servidor', 'server', 'Servidor', 'Servidor', 'Sistema'],
 ];
 const FILTERS = [
   ['todos', 'Todos'],
-  ['conectados', '🟢 Conectados'],
-  ['avisados', '✉️ Avisados'],
-  ['vacaciones', '🏖️ Vacaciones'],
-  ['sancionados', '⛔ Sancionados'],
-  ['sinciudad', '🏚️ Sin ciudad'],
+  ['conectados', 'En línea'],
+  ['avisados', 'Avisados'],
+  ['vacaciones', 'Vacaciones'],
+  ['sancionados', 'Sancionados'],
+  ['sinciudad', 'Sin ciudad'],
 ];
 const SORTS = [
   ['puntos', 'Puntos'],
@@ -46,17 +47,40 @@ const CHAT_FILTERS = [
   ['alianzas', 'Alianzas'],
   ['gestas', 'Gestas'],
 ];
+// [id, icono, nombre, contador de `info`]
 const MOD_TABS = [
-  ['denuncias', '🚩 Denuncias'],
-  ['buzon', '📥 Buzón'],
-  ['bots', '🤖 Posibles bots'],
-  ['registro', '📜 Registro'],
+  ['denuncias', 'flag', 'Denuncias', 'reports'],
+  ['buzon', 'inbox', 'Buzón', 'unread'],
+  ['bots', 'bot', 'Posibles bots', 'bots'],
+  ['registro', 'clock', 'Registro', null],
 ];
+// Las pestañas de la ficha (las de `city` solo si tiene ciudad)
+const TABS = [
+  ['resumen', 'Resumen', false],
+  ['ciudad', 'Ciudad', true],
+  ['ejercito', 'Ejército', true],
+  ['actividad', 'Actividad', false],
+  ['moderacion', 'Moderación', false],
+];
+const TILE_ICONS = { denuncias: 'flag', buzon: 'inbox', bots: 'bot', altas: 'users', online: 'eye' };
+const KIND_ICONS = { report: 'flag', mail: 'inbox', bot: 'bot' };
+const KIND_NAMES = { report: 'Denuncia en el foro', mail: 'Buzón', bot: 'Posible bot' };
 
 const when = (t) => (t ? new Date(t).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const ago = (t) => (t ? fmtAgo(t) : '—');
 const coords = (c) => (c ? `[${c.join(':')}]` : '');
 const WIDE = matchMedia('(min-width: 900px)');
+
+/** Una tarjeta con su cabecera (icono, título y algo a la derecha) y su cuerpo. */
+const card = (title, ic, body, { more = '', cls = '', flush = false } = {}) =>
+  `<section class="cs-card ${cls}"><div class="cs-card-h">${icon(ic, 16)}<h4>${title}</h4>${more}</div>${flush ? body : `<div class="cs-card-b">${body}</div>`}</section>`;
+/** Un hueco vacío con su icono y su explicación. */
+const empty = (ic, title, text = '') => `<div class="cs-empty"><span class="cs-empty-ico">${icon(ic, 24)}</span><p><b>${title}</b></p>${text ? `<p class="small">${text}</p>` : ''}</div>`;
+const row = (k, v) => `<div class="cs-row"><span>${k}</span><span>${v}</span></div>`;
+const chip = (text, cls = '', ic = '') => `<span class="cs-chip ${cls}">${ic ? icon(ic, 14) : ''}${text}</span>`;
+/** Un botón de la consola: `kind` es '' (secundario), 'primary', 'danger', 'danger-soft' o 'ghost'. */
+const btn = (label, attrs, { ic = '', kind = '', sm = true, only = false } = {}) =>
+  `<button type="button" class="cs-b${kind ? ` is-${kind}` : ''}${sm ? ' sm' : ''}${only ? ' icon' : ''}" ${attrs}>${ic ? icon(ic, 15) : ''}${label}</button>`;
 
 export function startConsole() {
   document.body.classList.add('console-mode');
@@ -75,48 +99,64 @@ class AdminConsole {
     this.players = [];
     this.selected = null;
     this.player = null;
+    this.tab = 'resumen';
     this.chat = [];
     this.chatAfter = 0;
     this.chatFilter = 'todo';
     this.modTab = 'denuncias';
     this.info = null;
+    this.pendingDrawer = null;
   }
 
   mount() {
-    // (el resumen, solo en el ordenador: en el móvil la barra de abajo sigue con sus seis secciones)
-    const nav = (short) => SECTIONS.filter(([id]) => !short || id !== 'resumen').map(([id, icon, name, abbr]) => `<button data-section="${id}" title="${name}"><span class="cs-ico">${icon}</span><span class="cs-lbl">${short ? abbr : name}</span><span class="cs-badge" data-badge="${id}" hidden></span></button>`).join('');
     const id = universeId();
     const uniName = id ? id[0].toUpperCase() + id.slice(1) : '';
+    // (el resumen, solo en el ordenador: en el móvil la barra de abajo sigue con sus seis secciones)
+    let group = '';
+    const side = SECTIONS.map(([sid, ic, name, , g]) => {
+      const head = g !== group ? `<div class="cs-ngroup">${(group = g)}</div>` : '';
+      return `${head}<button data-section="${sid}" title="${name}">${icon(ic)}<span class="cs-lbl">${name}</span><span class="cs-badge" data-badge="${sid}" hidden></span></button>`;
+    }).join('');
+    const bottom = SECTIONS.filter(([sid]) => sid !== 'resumen')
+      .map(([sid, ic, name, abbr]) => `<button data-section="${sid}" title="${name}">${icon(ic, 20)}<span class="cs-lbl">${abbr}</span><span class="cs-badge" data-badge="${sid}" hidden></span></button>`)
+      .join('');
     const root = document.createElement('div');
     root.id = 'console';
     root.innerHTML = `
       <aside class="cs-side">
-        <div class="cs-brand"><b>Aegium</b><span>Consola de gestión${uniName ? ` · 🌌 ${uniName}` : ''}</span></div>
-        <nav class="cs-nav" aria-label="Secciones">${nav(false)}</nav>
-        <div class="cs-who"><span data-me></span><button class="ghost small" data-action="universes" title="Cambiar de universo">🌌</button><button class="ghost small" data-action="logout">Salir</button></div>
+        <div class="cs-brand"><span class="cs-logo">A</span><span class="cs-brand-txt"><b>Aegium</b><span>Gestión${uniName ? ` · ${uniName}` : ''}</span></span></div>
+        <nav class="cs-nav" aria-label="Secciones">${side}</nav>
+        <div class="cs-who">
+          <span class="cs-me"><span class="cs-me-av" data-me-av>·</span><span class="cs-me-txt"><b data-me>…</b><span>Moderador</span></span></span>
+          <button class="cs-b is-ghost sm icon" data-action="universes" title="Cambiar de universo">${icon('globe', 16)}</button>
+          <button class="cs-b is-ghost sm icon" data-action="logout" title="Salir">${icon('logout', 16)}</button>
+        </div>
       </aside>
       <div class="cs-main">
         <header class="cs-top">
-          <div class="cs-brand cs-brand-sm"><b>Aegium</b><span>${uniName ? `🌌 ${uniName}` : 'Gestión'}</span></div>
+          <div class="cs-brand-sm"><span class="cs-logo">A</span></div>
+          <h1 class="cs-title" data-title></h1>
           <div class="cs-status" data-status></div>
-          <form class="cs-jump" data-form="jump" role="search"><input name="name" data-jump list="cs-jump-names" autocomplete="off" placeholder="🔎 Ir a la ficha de…" /><datalist id="cs-jump-names"></datalist></form>
-          <button class="ghost small cs-logout-sm" data-action="universes" title="Cambiar de universo">🌌</button>
-          <button class="ghost small cs-logout-sm" data-action="logout">Salir</button>
+          <form class="cs-jump cs-search" data-form="jump" role="search">${icon('search', 16)}<input name="name" data-jump list="cs-jump-names" autocomplete="off" placeholder="Ir a la ficha de…" aria-label="Ir a la ficha de un jugador" /><span class="cs-kbd">/</span><datalist id="cs-jump-names"></datalist></form>
+          <button class="cs-b is-ghost sm icon cs-top-sm" data-action="universes" title="Cambiar de universo">${icon('globe', 16)}</button>
+          <button class="cs-b is-ghost sm icon cs-top-sm" data-action="logout" title="Salir">${icon('logout', 16)}</button>
         </header>
         <main class="cs-body" data-body></main>
       </div>
-      <nav class="cs-bottom" aria-label="Secciones">${nav(true)}</nav>
+      <nav class="cs-bottom" aria-label="Secciones">${bottom}</nav>
+      <div data-overlay></div>
       <div class="cs-toasts" data-toasts></div>
       <div id="modal" class="cs-modal" hidden></div>`;
     document.body.appendChild(root);
     this.root = root;
     this.body = root.querySelector('[data-body]');
+    this.overlay = root.querySelector('[data-overlay]');
     this.modal = root.querySelector('#modal');
     root.addEventListener('click', (e) => this.#click(e));
     root.addEventListener('input', (e) => this.#input(e));
     root.addEventListener('change', (e) => this.#change(e));
     root.addEventListener('submit', (e) => this.#submit(e));
-    addEventListener('keydown', (e) => e.key === 'Escape' && this.closeModal());
+    addEventListener('keydown', (e) => this.#key(e));
     WIDE.addEventListener('change', () => {
       if (this.section === 'resumen' && !WIDE.matches) this.show('jugadores');
       else if (this.section === 'jugadores') this.#renderPlayers();
@@ -153,6 +193,29 @@ class AdminConsole {
     this.modalKind = null;
   }
 
+  /** Cierra el cajón o el cuadro de sanciones (sin hacer nada) y el menú «Más». */
+  #closeOverlay() {
+    this.overlay.innerHTML = '';
+    this.#closeMenu();
+  }
+
+  #closeMenu() {
+    this.body.querySelector('.cs-menu')?.remove();
+    this.body.querySelector('[data-action="more"]')?.setAttribute('aria-expanded', 'false');
+  }
+
+  #key(e) {
+    if (e.key === 'Escape') {
+      if (this.overlay.innerHTML || this.body.querySelector('.cs-menu')) return this.#closeOverlay();
+      return this.closeModal();
+    }
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '');
+    if (e.key === '/' && !typing && WIDE.matches) {
+      e.preventDefault();
+      this.root.querySelector('[data-jump]')?.focus();
+    }
+  }
+
   async #call(method, path, body) {
     try {
       return await api(method, path, body);
@@ -168,12 +231,13 @@ class AdminConsole {
     if (!info) return;
     if (board) info.reports = board.reports.length;
     this.info = info;
-    this.root.querySelector('[data-me]').textContent = `👤 ${info.name}`;
+    this.root.querySelector('[data-me]').textContent = info.name;
+    this.root.querySelector('[data-me-av]').textContent = (info.name ?? '·').slice(0, 1).toUpperCase();
     const chips = [
-      info.maintenance ? '<span class="cs-chip bad">🛠️ Cerrado</span>' : '<span class="cs-chip ok">✅ Abierto</span>',
-      `<span class="cs-chip" title="Con ciudad · cuentas">👥 ${fmtNum(info.players)} · ${fmtNum(info.accounts)}</span>`,
-      `<span class="cs-chip">🟢 ${fmtNum(info.online)} en línea</span>`,
-      info.scheduledClose ? `<span class="cs-chip">⏰ Cierre ${when(info.scheduledClose)}</span>` : '',
+      info.maintenance ? chip('Cerrado', 'bad', 'server') : chip('<span class="cs-dot"></span>Abierto', 'ok'),
+      chip(`<b>${fmtNum(info.players)}</b> con ciudad · ${fmtNum(info.accounts)} cuentas`, '', 'users'),
+      chip(`<span class="cs-dot live"></span><b>${fmtNum(info.online)}</b> en línea`),
+      info.scheduledClose ? chip(`Cierre ${when(info.scheduledClose)}`, 'warn', 'clock') : '',
     ];
     this.root.querySelector('[data-status]').innerHTML = chips.join('');
     const pending = (info.reports ?? 0) + (info.unread ?? 0) + (info.bots ?? 0);
@@ -182,12 +246,18 @@ class AdminConsole {
       b.textContent = pending > 99 ? '99+' : String(pending);
     }
     if (this.section === 'servidor') this.#renderServer();
-    if (this.section === 'resumen') this.#paintSummaryTop();
+    if (this.section === 'moderacion') this.#paintModTabs();
+    if (this.section === 'resumen') {
+      this.#paintSummaryTop();
+      this.#loadInbox();
+    }
   }
 
   show(section) {
     this.section = section;
+    this.#closeOverlay();
     for (const b of this.root.querySelectorAll('[data-section]')) b.setAttribute('aria-current', String(b.dataset.section === section));
+    this.root.querySelector('[data-title]').textContent = SECTIONS.find(([id]) => id === section)?.[2] ?? '';
     this.body.scrollTop = 0;
     this.body.dataset.view = section;
     if (section === 'resumen') this.#renderSummary();
@@ -207,39 +277,54 @@ class AdminConsole {
   // ── Resumen (portada en el ordenador) ────────────────────────────────────────
 
   #renderSummary() {
+    const h = new Date().getHours();
+    const hello = h >= 6 && h < 14 ? 'Buenos días' : h >= 14 && h < 21 ? 'Buenas tardes' : 'Buenas noches';
+    const uni = universeId();
     this.body.innerHTML = `<div class="cs-pad cs-summary">
+      <div class="cs-hello"><h2>${hello}${this.info?.name ? `, ${escapeHtml(this.info.name)}` : ''}</h2><p>Lo que pasa ahora mismo en ${uni ? `el universo ${escapeHtml(uni[0].toUpperCase() + uni.slice(1))}` : 'el servidor'}.</p></div>
       <div class="cs-tiles" data-tiles></div>
       <div class="cs-sumgrid">
-        <section class="cs-card" data-state></section>
-        <section class="cs-card cs-sum-log"><h4>📜 Últimas acciones de moderación <button class="cs-more" data-goto="moderacion:registro">Ver todo →</button></h4><div data-sumlog><p class="muted small">Cargando…</p></div></section>
-        <section class="cs-card cs-sum-chat"><h4>💬 Chat reciente <button class="cs-more" data-section="chat">Abrir el chat →</button></h4><div data-sumchat><p class="muted small">Cargando…</p></div></section>
-        <section class="cs-card"><h4>🆕 Últimas altas <button class="cs-more" data-goto="jugadores:alta">Ver todas →</button></h4><div data-signups></div></section>
+        <div class="cs-sumcol">
+          ${card('Pendiente', 'inbox', '<div class="cs-inbox" data-inbox><div class="cs-allclear muted">Cargando…</div></div>', { flush: true, more: '<span class="muted small" data-inbox-n></span>' })}
+          ${card('Chat reciente', 'chat', '<div data-sumchat><p class="muted small">Cargando…</p></div>', { cls: 'cs-sum-chat', more: `<button class="cs-link" data-section="chat">Abrir el chat ${icon('back', 14).replace('<svg', '<svg style="transform:scaleX(-1)"')}</button>` })}
+        </div>
+        <div class="cs-sumcol">
+          <div data-state></div>
+          ${card('Últimas acciones de moderación', 'clock', '<div data-sumlog><p class="muted small">Cargando…</p></div>', { more: '<button class="cs-link" data-goto="moderacion:registro">Ver todo</button>' })}
+          ${card('Últimas altas', 'users', '<div data-signups></div>', { more: '<button class="cs-link" data-goto="jugadores:alta">Ver todas</button>' })}
+        </div>
       </div>
     </div>`;
     this.#paintSummaryTop();
     this.#paintSignups();
     this.#loadSummaryLog();
+    this.#loadInbox();
     this.#fetchChat().then(() => this.#paintSummaryChat());
     this.#paintSummaryChat();
   }
 
-  /** Los avisos de arriba y el estado del juego (se repintan con cada refresco del estado). */
+  /** Las cifras de arriba y el estado del juego (se repintan con cada refresco del estado). */
   #paintSummaryTop() {
     const tiles = this.body.querySelector('[data-tiles]');
     if (!tiles) return;
     tiles.innerHTML = summaryTiles(this.info, this.players)
-      .map((t) => `<button class="cs-tile${t.alert ? ' alert' : ''}${t.n ? '' : ' calm'}" data-goto="${t.goto}"><span class="cs-tile-ico">${t.icon}</span><b>${fmtNum(t.n)}</b><span>${t.label}</span></button>`)
+      .map(
+        (t) =>
+          `<button class="cs-tile${t.alert ? ' alert' : ''}${t.n ? '' : ' calm'}${t.id === 'online' && t.n ? ' live' : ''}" data-goto="${t.goto}"><span class="cs-tile-top">${t.label}<span class="cs-tile-ico">${icon(TILE_ICONS[t.id], 16)}</span></span><b>${fmtNum(t.n)}</b></button>`,
+      )
       .join('');
     const i = this.info;
-    this.body.querySelector('[data-state]').innerHTML = i
-      ? `<h4>🛠️ Estado del juego</h4>
-        <p class="cs-state ${i.maintenance ? 'bad' : 'ok'}">${i.maintenance ? '🔒 Cerrado por mantenimiento' : '✅ Abierto: los jugadores pueden entrar'}</p>
+    this.body.querySelector('[data-state]').innerHTML = card(
+      'Estado del juego',
+      'server',
+      i
+        ? `<div class="cs-state ${i.maintenance ? 'bad' : 'ok'}">${icon(i.maintenance ? 'ban' : 'check', 16)}${i.maintenance ? 'Cerrado por mantenimiento' : 'Abierto: los jugadores pueden entrar'}</div>
         ${i.maintenance ? `<p class="muted small cs-pre">${escapeHtml(i.maintenance)}</p>` : ''}
-        ${i.scheduledClose ? `<p class="muted small">⏰ Cierre programado: ${when(i.scheduledClose)}</p>` : ''}
-        <div class="cs-row"><span>Con ciudad</span><b>${fmtNum(i.players)}</b></div>
-        <div class="cs-row"><span>Cuentas</span><b>${fmtNum(i.accounts)}</b></div>
-        <div class="cs-actions"><button class="ghost small" data-section="servidor">Ir a Servidor →</button></div>`
-      : '<h4>🛠️ Estado del juego</h4><p class="muted small">Cargando…</p>';
+        ${i.scheduledClose ? row('Cierre programado', when(i.scheduledClose)) : ''}
+        ${row('Con ciudad', `<b>${fmtNum(i.players)}</b>`)}${row('Cuentas', `<b>${fmtNum(i.accounts)}</b>`)}`
+        : '<p class="muted small">Cargando…</p>',
+      { more: '<button class="cs-link" data-section="servidor">Servidor</button>' },
+    );
   }
 
   #paintSignups() {
@@ -247,7 +332,7 @@ class AdminConsole {
     if (!box) return;
     const list = recentSignups(this.players);
     box.innerHTML = list.length
-      ? list.map((p) => `<div class="cs-row"><button class="cs-who-btn" data-player-open="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button><span class="muted small">${p.city ? escapeHtml(p.city) : 'sin ciudad'} · ${ago(p.created)}</span></div>`).join('')
+      ? list.map((p) => `<div class="cs-row plain"><button class="cs-who-btn" data-player-open="${escapeHtml(p.name)}">${escapeHtml(p.name)}</button><span class="muted small">${p.city ? escapeHtml(p.city) : 'sin ciudad'} · ${ago(p.created)}</span></div>`).join('')
       : '<p class="muted small">Nadie todavía.</p>';
   }
 
@@ -255,25 +340,67 @@ class AdminConsole {
     const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
     const box = this.body.querySelector('[data-sumlog]');
     if (!res || !box || this.section !== 'resumen') return;
-    const log = [...res.log, ...(portal?.log ?? [])].sort((a, b) => b.t - a.t).slice(0, 8);
+    const log = [...res.log, ...(portal?.log ?? [])].sort((a, b) => b.t - a.t).slice(0, 6);
     box.innerHTML = log.length
-      ? log.map((l) => `<div class="cs-row"><span><b>${escapeHtml(l.by)}</b> · ${escapeHtml(l.action)}${l.target ? ` · <button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}</span><span class="muted small cs-nowrap">${when(l.t)}</span></div>`).join('')
+      ? `<ul class="cs-timeline">${log.map((l) => `<li><b>${escapeHtml(l.by)}</b> · ${escapeHtml(l.action)}${l.target ? ` · <button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}<small>${when(l.t)}${l.detail ? ` · ${escapeHtml(l.detail)}` : ''}</small></li>`).join('')}</ul>`
       : '<p class="muted small">Aún no hay nada en el registro.</p>';
   }
 
   #paintSummaryChat() {
     const box = this.body.querySelector('[data-sumchat]');
     if (!box) return;
-    const last = this.chat.slice(-10);
-    box.innerHTML = last.length
-      ? last
-          .map((m) => {
-            const time = new Date(m.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-            const who = m.system ? '' : `<button class="cs-who-btn" data-player-open="${escapeHtml(m.name ?? '')}">${escapeHtml(m.name ?? '')}</button> `;
-            return `<div class="cs-msg${m.system ? ' system' : ''}"><time>${time}</time><div class="cs-mtext">${who}<span>${richText(m.text)}</span></div></div>`;
-          })
-          .join('')
-      : '<p class="muted small">Aún no hay mensajes.</p>';
+    const last = this.chat.slice(-8);
+    box.innerHTML = last.length ? last.map((m) => this.#msgHtml(m, false)).join('') : '<p class="muted small">Aún no hay mensajes.</p>';
+  }
+
+  /** La bandeja de pendientes: denuncias, buzón sin leer y posibles bots, juntos y resolubles aquí. */
+  async #loadInbox() {
+    const box = this.body.querySelector('[data-inbox]');
+    if (!box) return;
+    const get = (path) => api('GET', path).catch(() => null);
+    const [reports, inbox, bots] = await Promise.all([get('/api/admin/reports'), get('/api/admin/inbox'), get('/api/admin/bots')]);
+    const now = this.body.querySelector('[data-inbox]');
+    if (!now || this.section !== 'resumen') return;
+    if (!reports && !inbox && !bots) {
+      now.innerHTML = '<div class="cs-allclear">No se ha podido cargar. Se volverá a intentar en un momento.</div>';
+      return;
+    }
+    const items = pendingItems({ reports: reports?.reports, mail: inbox?.mail, bots: bots?.bots });
+    const n = this.body.querySelector('[data-inbox-n]');
+    if (n) n.textContent = items.length ? `${items.length} ${items.length === 1 ? 'cosa' : 'cosas'}` : '';
+    const shown = items.slice(0, 8);
+    now.innerHTML = items.length
+      ? shown.map((it) => this.#itemHtml(it)).join('') +
+        (items.length > shown.length ? `<div class="cs-allclear"><button class="cs-link" data-goto="moderacion:denuncias">Ver las ${items.length - shown.length} restantes en Moderación</button></div>` : '')
+      : `<div class="cs-allclear"><span class="cs-item-ico">${icon('check', 18)}</span><span><b>Nada pendiente.</b><br /><span class="small">Sin denuncias, correos sin leer ni posibles bots.</span></span></div>`;
+  }
+
+  /** Una fila de la bandeja (y de las listas de Moderación): denuncia, correo o posible bot. */
+  #itemHtml(it) {
+    const who = (name) => `<button class="cs-who-btn" data-player-open="${escapeHtml(name ?? '')}">${escapeHtml(name ?? '')}</button>`;
+    const ficha = (name) => btn('Ficha', `data-player-open="${escapeHtml(name ?? '')}"`, { kind: 'ghost', ic: 'users' });
+    let head = '';
+    let text = '';
+    let actions = '';
+    if (it.kind === 'report') {
+      const ref = `data-thread="${it.thread}" data-post="${it.post}"`;
+      head = `${who(it.author)} <span class="muted">en «${escapeHtml(it.title)}»</span>`;
+      text = `${escapeHtml(it.text)}`;
+      actions = `${btn('Borrar el mensaje', `data-report="delete" ${ref}`, { kind: 'danger-soft', ic: 'trash' })}${btn('Descartar', `data-report="dismiss" ${ref}`, { ic: 'check' })}${ficha(it.author)}<span class="muted small">${it.by.length} ${it.by.length === 1 ? 'denuncia' : 'denuncias'}: ${it.by.map(escapeHtml).join(', ')}</span>`;
+    } else if (it.kind === 'mail') {
+      head = `${who(it.from)} <span class="muted">· ${escapeHtml(it.subject)}</span>`;
+      text = escapeHtml(it.text);
+      actions = `${btn('Contestar', `data-reply="${escapeHtml(it.from)}" data-subject="${escapeHtml(it.subject)}"`, { kind: 'primary', ic: 'reply' })}${it.read ? '' : btn('Marcar leído', `data-inbox="read" data-id="${it.id}"`, { ic: 'check' })}${btn('', `data-inbox="delete" data-id="${it.id}" title="Borrar" aria-label="Borrar"`, { kind: 'ghost', ic: 'trash', only: true })}${ficha(it.from)}`;
+    } else {
+      head = who(it.name);
+      text = escapeHtml((it.why ?? []).join(' · '));
+      actions = ficha(it.name);
+    }
+    return `<div class="cs-item${it.kind === 'mail' && it.read ? ' read' : ''}" data-kind="${it.kind}">
+      <span class="cs-item-ico">${icon(KIND_ICONS[it.kind], 17)}</span>
+      <div class="cs-item-main"><div class="cs-item-head"><span class="cs-item-kind">${KIND_NAMES[it.kind]}</span>${head}</div><p class="cs-item-text">${text}</p><div class="cs-actions">${actions}</div></div>
+      <span class="cs-item-when">${it.t ? ago(it.t) : ''}</span>
+    </div>`;
   }
 
   // ── Jugadores ────────────────────────────────────────────────────────────────
@@ -313,205 +440,330 @@ class AdminConsole {
     return list.sort(by);
   }
 
-  /** La sección de jugadores: en el ordenador, la lista y la ficha lado a lado; en el móvil, una u otra. */
+  /** La sección de jugadores: en el ordenador, la tabla y la ficha lado a lado; en el móvil, una u otra. */
   #renderPlayers() {
     const wide = WIDE.matches;
+    const th = ([id, name]) => (id ? `<button class="cs-th${this.sort === id ? ' on' : ''}" data-sort-col="${id}">${name}${this.sort === id ? icon('chevron', 12) : ''}</button>` : `<span class="cs-th">${name}</span>`);
     this.body.innerHTML = `<div class="cs-split${this.selected && !wide ? ' detail' : ''}">
       <div class="cs-listpane">
         <div class="cs-bar">
-          <input type="search" data-search placeholder="Buscar jugador, ciudad o alianza…" value="${escapeHtml(this.query)}" />
-          <select data-sort title="Ordenar">${SORTS.map(([id, name]) => `<option value="${id}"${this.sort === id ? ' selected' : ''}>${name}</option>`).join('')}</select>
+          <label class="cs-search">${icon('search', 16)}<input type="search" data-search placeholder="Buscar jugador, ciudad o alianza…" value="${escapeHtml(this.query)}" /></label>
+          <select data-sort title="Ordenar" aria-label="Ordenar">${SORTS.map(([id, name]) => `<option value="${id}"${this.sort === id ? ' selected' : ''}>${name}</option>`).join('')}</select>
         </div>
-        <div class="cs-filters">${FILTERS.map(([id, name]) => `<button class="cs-pill${this.filter === id ? ' on' : ''}" data-filter="${id}">${name}</button>`).join('')}</div>
-        <div class="cs-count muted small" data-count></div>
-        <div class="cs-thead" aria-hidden="true">${[['nombre', 'Jugador'], [null, 'Ciudad'], [null, 'Alianza'], ['puntos', 'Puntos'], ['reciente', 'Última vez']]
-          .map(([id, name]) => (id ? `<button class="cs-th${this.sort === id ? ' on' : ''}" data-sort-col="${id}">${name}${this.sort === id ? ' ▾' : ''}</button>` : `<span class="cs-th">${name}</span>`))
-          .join('')}</div>
+        <div class="cs-filters"><div class="cs-seg">${FILTERS.map(([id, name]) => `<button class="${this.filter === id ? 'on' : ''}" data-filter="${id}">${name}</button>`).join('')}</div></div>
+        <div class="cs-count" data-count></div>
+        <div class="cs-thead" aria-hidden="true">${[['nombre', 'Jugador'], [null, 'Ciudad'], [null, 'Alianza'], ['puntos', 'Puntos'], ['reciente', 'Última vez']].map(th).join('')}</div>
         <div class="cs-list" data-list></div>
       </div>
-      <div class="cs-detail" data-detail>${this.player && this.selected ? this.#playerHtml(this.player) : `<div class="cs-empty"><span>👈</span><p>Elige un jugador para ver su ficha.</p></div>`}</div>
+      <div class="cs-detail" data-detail>${this.player && this.selected ? this.#playerHtml(this.player) : this.#noPlayer()}</div>
     </div>`;
     this.#paintList();
+  }
+
+  #noPlayer() {
+    return empty('users', 'Elige un jugador', 'Su ficha sale aquí, con todas las herramientas. También puedes buscarlo arriba (tecla /).');
   }
 
   #paintList() {
     const box = this.body.querySelector('[data-list]');
     if (!box) return;
     const list = this.#visiblePlayers();
-    const flags = (p) => [p.admin ? '🛠️' : '', p.banned ? '⛔' : '', p.muted ? '🔇' : '', p.vacation ? '🏖️' : '', p.warned ? '✉️' : '', p.abandoned ? '☀️' : ''].join('');
+    const flag = (ic, cls, title) => `<span class="cs-flag ${cls}" title="${title}">${icon(ic, 12)}</span>`;
+    const flags = (p) =>
+      [
+        p.admin ? flag('shield', 'acc', 'Moderador') : '',
+        p.banned ? flag('ban', 'bad', 'Suspendido') : '',
+        p.muted ? flag('mute', 'bad', 'Silenciado') : '',
+        p.vacation ? flag('clock', '', 'De vacaciones') : '',
+        p.warned ? flag('mail', 'warn', 'Avisado de abandono') : '',
+        p.abandoned ? flag('door', 'warn', 'Ciudad abandonada') : '',
+      ].join('');
     box.innerHTML =
       list
-        .map(
-          (p) => `<button class="cs-prow${p.name === this.selected ? ' on' : ''}" data-player="${escapeHtml(p.name)}">
+        .map((p) => {
+          const f = flags(p);
+          return `<button class="cs-prow${p.name === this.selected ? ' on' : ''}" data-player="${escapeHtml(p.name)}">
             <span class="cs-pav">${p.online ? '<i class="cs-dot"></i>' : ''}${escapeHtml(p.name.slice(0, 1).toUpperCase())}</span>
-            <span class="cs-pmain"><b>${escapeHtml(p.name)}</b> <span class="cs-flags">${flags(p)}</span>
+            <span class="cs-pmain"><b>${escapeHtml(p.name)}</b>${f ? `<span class="cs-flags">${f}</span>` : ''}
               <span class="cs-psub">${p.city ? `${escapeHtml(p.city)} ${coords(p.coords)}` : 'sin ciudad'}${p.alliance ? ` · [${escapeHtml(p.alliance)}]` : ''}</span></span>
             <span class="cs-pcol cs-pcity">${p.city ? `${escapeHtml(p.city)} <span class="muted">${coords(p.coords)}</span>` : '<span class="muted">—</span>'}</span>
             <span class="cs-pcol cs-pally">${p.alliance ? `[${escapeHtml(p.alliance)}]` : '<span class="muted">—</span>'}</span>
             <span class="cs-pside"><b>${fmtNum(p.score)}</b><span>${p.online ? 'en línea' : ago(p.lastSeen)}</span></span>
-            <span class="cs-pcol cs-pseen${p.online ? ' ok' : ''}">${p.online ? '🟢 en línea' : ago(p.lastSeen)}</span>
-          </button>`,
-        )
-        .join('') || '<p class="muted cs-pad">Nadie con esos filtros.</p>';
+            <span class="cs-pcol cs-pseen${p.online ? ' ok' : ''}">${p.online ? 'En línea' : ago(p.lastSeen)}</span>
+          </button>`;
+        })
+        .join('') || empty('search', 'Nadie con esos filtros', 'Prueba con otro filtro o búsqueda.');
     this.body.querySelector('[data-count]').textContent = `${list.length} de ${this.players.length} cuentas`;
   }
 
   async #openPlayer(name) {
+    if (this.selected !== name) this.#closeOverlay();
     this.selected = name;
     if (this.section !== 'jugadores') return this.show('jugadores');
     if (!WIDE.matches) this.body.querySelector('.cs-split')?.classList.add('detail');
     for (const r of this.body.querySelectorAll('[data-player]')) r.classList.toggle('on', r.dataset.player === name);
     const detail = this.body.querySelector('[data-detail]');
-    if (detail && this.player?.name !== name) detail.innerHTML = `<p class="muted cs-pad">Cargando la ficha de ${escapeHtml(name)}…</p>`;
+    if (detail && this.player?.name !== name) detail.innerHTML = `<div class="cs-empty"><p class="muted">Cargando la ficha de ${escapeHtml(name)}…</p></div>`;
     const p = await this.#call('GET', `/api/admin/player?name=${encodeURIComponent(name)}`);
     if (!p || this.selected !== name || this.section !== 'jugadores') return;
+    // (si es el mismo jugador, tras una acción: se queda donde estaba)
+    const same = this.player?.name === p.name;
     this.player = p;
     const box = this.body.querySelector('[data-detail]');
     if (box) {
+      const keep = same ? box.scrollTop : 0;
       box.innerHTML = this.#playerHtml(p);
-      box.scrollTop = 0;
+      box.scrollTop = keep;
+      if (this.tab === 'moderacion') this.#loadPlayerLog();
+    }
+    // (desde «Contestar» en el buzón: el cajón del mensaje, con el asunto puesto)
+    if (this.pendingDrawer) {
+      const { kind, subject } = this.pendingDrawer;
+      this.pendingDrawer = null;
+      this.#drawer(kind);
+      const subj = this.overlay.querySelector('[name="subject"]');
+      if (subj && subject) subj.value = subject;
     }
   }
 
   #closePlayer() {
+    this.#closeOverlay();
     this.selected = null;
     this.player = null;
     this.body.querySelector('.cs-split')?.classList.remove('detail');
     const box = this.body.querySelector('[data-detail]');
-    if (box) box.innerHTML = '<div class="cs-empty"><span>👈</span><p>Elige un jugador para ver su ficha.</p></div>';
+    if (box) box.innerHTML = this.#noPlayer();
     for (const r of this.body.querySelectorAll('[data-player].on')) r.classList.remove('on');
+  }
+
+  /** Las pestañas que tiene la ficha de este jugador (sin ciudad, ni Ciudad ni Ejército). */
+  #tabsFor(p) {
+    return TABS.filter(([, , city]) => !city || p.city);
   }
 
   #playerHtml(p) {
     const c = p.city;
-    const box = (title, inner, cls = '') => `<section class="cs-card ${cls}"><h4>${title}</h4>${inner}</section>`;
-    const row = (k, v) => `<div class="cs-row"><span>${k}</span><span>${v}</span></div>`;
-    const badges = [
-      p.online ? '<span class="cs-chip ok">🟢 En línea</span>' : `<span class="cs-chip">Última vez ${ago(p.lastSeen)}</span>`,
-      p.admin ? '<span class="cs-chip">🛠️ Moderador</span>' : '',
-      p.banned ? `<span class="cs-chip bad">⛔ Suspendido${p.banned.reason ? `: ${escapeHtml(p.banned.reason)}` : ''}</span>` : '',
-      p.mutedUntil ? `<span class="cs-chip bad">🔇 Silenciado hasta ${when(p.mutedUntil)}</span>` : '',
-      c?.vacation ? '<span class="cs-chip">🏖️ De vacaciones</span>' : '',
-      c?.warned ? `<span class="cs-chip">✉️ Avisado de abandono el ${when(c.warned)}</span>` : '',
-      p.bot ? `<span class="cs-chip bad" title="${escapeHtml(p.bot.join(' · '))}">🤖 Posible bot</span>` : '',
-      c?.protected ? '<span class="cs-chip">🛡️ Novato</span>' : '',
+    const tabs = this.#tabsFor(p);
+    if (!tabs.some(([id]) => id === this.tab)) this.tab = 'resumen';
+    const chips = [
+      p.admin ? chip('Moderador', 'info', 'shield') : '',
+      p.banned ? chip(`Suspendido${p.banned.reason ? `: ${escapeHtml(p.banned.reason)}` : ''}`, 'bad', 'ban') : '',
+      p.mutedUntil ? chip(`Silenciado hasta ${when(p.mutedUntil)}`, 'bad', 'mute') : '',
+      c?.vacation ? chip('De vacaciones', 'info', 'clock') : '',
+      c?.warned ? chip(`Avisado de abandono el ${when(c.warned)}`, 'warn', 'mail') : '',
+      p.bot ? `<span class="cs-chip warn" title="${escapeHtml(p.bot.join(' · '))}">${icon('bot', 14)}Posible bot</span>` : '',
+      c?.protected ? chip('Novato', '', 'shield') : '',
     ].filter(Boolean);
-    const head = `<div class="cs-dhead">
-        <button class="ghost small cs-back" data-action="back">← Jugadores</button>
+    const sub = c
+      ? `${escapeHtml(c.name)} <span class="muted">${coords(c.coords)}</span> · <b>${fmtNum(c.score)}</b> puntos${c.alliance ? ` · [${escapeHtml(c.alliance.tag)}] ${escapeHtml(c.alliance.name)}` : ''}`
+      : 'Sin ciudad';
+    const online = p.online ? chip('<span class="cs-dot"></span>En línea', 'ok') : `<span class="muted small">Última vez ${ago(p.lastSeen)}</span>`;
+    return `<div class="cs-dhead">
+        <div class="cs-back">${btn('Jugadores', 'data-action="back"', { kind: 'ghost', ic: 'back' })}</div>
         <div class="cs-ident" data-name="${escapeHtml(p.name)}">
           <div class="cs-avatar" style="${c?.banner?.color ? `background:${escapeHtml(c.banner.color)}` : ''}">${escapeHtml(c?.banner?.emblem ?? p.name.slice(0, 1).toUpperCase())}</div>
-          <div><h2>${escapeHtml(p.name)}</h2>
-            <div class="muted">${c ? `${escapeHtml(c.name)} ${coords(c.coords)} · <b>${fmtNum(c.score)}</b> puntos${c.alliance ? ` · [${escapeHtml(c.alliance.tag)}] ${escapeHtml(c.alliance.name)}` : ''}` : 'Sin ciudad'}</div>
+          <div class="cs-ident-txt"><h2>${escapeHtml(p.name)} ${online}</h2>
+            <div class="cs-ident-sub">${sub}</div>
             <div class="muted small">Alta el ${when(p.created)}${p.email ? ` · ${escapeHtml(p.email)}` : ''}</div>
           </div>
         </div>
-        <div class="cs-chips">${badges.join('')}</div>
-      </div>`;
-    const group = (title, buttons, cls = '') => (buttons.trim() ? `<div class="cs-tgroup ${cls}"><span class="cs-tlab">${title}</span><div class="cs-actions">${buttons}</div></div>` : '');
-    const tools = `<section class="cs-card cs-tools"><h4>Herramientas</h4>
-      <div class="cs-tgroups">
-        ${group('Ver', c ? `<a class="ghost small cs-btn" href="?ver=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">🏝️ Ciudad en 3D</a>` : '')}
-        ${group('Hablar', `${c ? '<button class="ghost small" data-panel="message">✉️ Mensaje</button>' : ''}<button class="ghost small" data-panel="note">📝 Nota</button>`)}
-        ${group('Ayudar', `${c ? '<button class="ghost small" data-panel="give">🎁 Recursos</button>' : ''}<button class="ghost small" data-mod="reset">🔑 Contraseña temporal</button><button class="ghost small" data-mod="rename">✏️ Cambiar nombre</button>`)}
-        ${group('Eventos', c ? '<button class="ghost small" data-mod="piratas">🏴‍☠️ Piratas</button><button class="ghost small" data-mod="visitante">🐫 Visitante</button>' : '')}
+        <div class="cs-chips">${chips.join('')}</div>
+        <div class="cs-toolbar">
+          ${c ? btn('Mensaje', 'data-drawer="message"', { ic: 'mail' }) : ''}
+          ${btn('Nota', 'data-drawer="note"', { ic: 'note' })}
+          ${c ? btn('Recursos', 'data-drawer="give"', { ic: 'gift' }) : ''}
+          <span class="cs-menuwrap">${btn(`Más ${icon('chevron', 14)}`, 'data-action="more" aria-haspopup="menu" aria-expanded="false"', { ic: 'more' })}</span>
+          <span class="cs-sep"></span>
+          ${btn(p.banned ? 'Suspendido' : 'Sancionar', 'data-action="sanction"', { kind: 'danger', ic: 'ban' })}
+        </div>
+        <nav class="cs-tabs" role="tablist">${tabs.map(([id, name]) => `<button role="tab" class="${this.tab === id ? 'on' : ''}" aria-selected="${this.tab === id}" data-tab="${id}">${name}${id === 'moderacion' && (p.note || p.bot) ? `<span class="cs-n">${(p.note ? 1 : 0) + (p.bot ? 1 : 0)}</span>` : ''}</button>`).join('')}</nav>
       </div>
-      ${group(
-        'Sancionar',
-        `<button class="ghost small" data-mod="mute" data-minutes="60">🔇 1 h</button>
-        <button class="ghost small" data-mod="mute" data-minutes="1440">🔇 24 h</button>
-        <button class="ghost small" data-mod="mute" data-minutes="10080">🔇 7 días</button>
-        ${p.mutedUntil ? '<button class="ghost small" data-mod="mute" data-minutes="0">🔈 Quitar silencio</button>' : ''}
-        <button class="ghost small" data-mod="kick">🚪 Echar</button>
-        <button class="small ${p.banned ? 'ghost' : 'danger'}" data-mod="${p.banned ? 'unban' : 'ban'}">${p.banned ? '✅ Readmitir' : '⛔ Suspender'}</button>`,
-        'cs-danger',
-      )}
-      <div class="cs-panel" data-panel-box hidden></div>
-    </section>`;
-    const note = p.note ? `<section class="cs-card cs-note"><h4>📝 Nota de la moderación</h4><p>${escapeHtml(p.note.text)}</p><p class="muted small">${escapeHtml(p.note.by)} · ${when(p.note.t)}</p></section>` : '';
-    const botBox = p.bot ? box('🤖 Señales de bot', `<ul class="cs-ul">${p.bot.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`) : '';
-    const chat = p.chat?.length
-      ? p.chat.slice().reverse().map((m) => `<div class="cs-row"><span>${escapeHtml(m.text)}</span><span class="muted small">${when(m.t)}</span></div>`).join('')
-      : '<p class="muted small">No ha escrito nada en el chat últimamente.</p>';
-    if (!c) return `${head}<div class="cs-dgrid">${tools}${note}${botBox}${box('💬 Lo último que ha escrito', chat)}</div><p class="muted cs-pad">No tiene ciudad: aún no la ha fundado (o la perdió).</p>`;
-    const res = RESOURCE_KEYS.map((r) => {
-      const n = c.production[r] ?? 0;
-      return `<div class="cs-res"><span>${RESOURCES[r].icon}</span><b>${fmtNum(c.resources[r] ?? 0)}</b><small class="${n < 0 ? 'bad' : 'ok'}">${n < 0 ? '' : '+'}${fmtNum(n)}/h</small></div>`;
-    }).join('');
+      <div class="cs-tabbody" data-tabbody>${this.#tabHtml(p)}</div>`;
+  }
+
+  /** Lo de dentro de la pestaña elegida de la ficha. */
+  #tabHtml(p) {
+    const c = p.city;
     const tags = (entries, dict) =>
       entries
         .filter(([, n]) => n > 0)
         .sort((a, b) => b[1] - a[1])
         .map(([id, n]) => `<span class="cs-tag">${resIcons(dict[id]?.icon ?? '')} ${dict[id]?.name ?? id} <b>${n}</b></span>`)
         .join('');
+    const none = '<p class="muted small">Ninguna.</p>';
+    const note = p.note
+      ? card('Nota de la moderación', 'note', `<p>${escapeHtml(p.note.text)}</p><p class="muted small">${escapeHtml(p.note.by)} · ${when(p.note.t)}</p>`, { cls: 'cs-note cs-wide', more: btn('Editar', 'data-drawer="note"', { kind: 'ghost', ic: 'edit' }) })
+      : '';
+    const chat = p.chat?.length
+      ? p.chat.slice().reverse().map((m) => `<div class="cs-row plain"><span>${escapeHtml(m.text)}</span><span class="muted small cs-nowrap">${when(m.t)}</span></div>`).join('')
+      : '<p class="muted small">No ha escrito nada en el chat últimamente.</p>';
+    switch (this.tab) {
+      case 'ciudad':
+        return `<div class="cs-dgrid">
+          ${card('Edificios', 'home', `<div class="cs-tags">${tags(Object.entries(c.buildings), BUILDINGS)}</div>`, { cls: 'cs-wide' })}
+          ${card('Tecnologías', 'chart', (() => { const t = tags(Object.entries(c.research), RESEARCH); return t ? `<div class="cs-tags">${t}</div>` : none; })(), { cls: 'cs-wide' })}
+          ${card('Colonias', 'flag', c.colonies.length ? c.colonies.map((col) => row(escapeHtml(col.name), `${RESOURCES[col.specialty]?.icon ?? ''} nivel ${col.level}${col.raided ? ` · <span class="bad">parada hasta ${when(col.raided)}</span>` : ''}`)).join('') : none)}
+          ${card('Reliquias', 'gift', c.relics.length ? `<div class="cs-tags">${c.relics.map((r) => `<span class="cs-tag">${RELICS[r.id]?.icon ?? ''} ${RELICS[r.id]?.name ?? r.id}${r.equipped ? ' ✓' : ''}</span>`).join('')}</div>` : none)}
+        </div>`;
+      case 'ejercito': {
+        const missions = c.missions.length
+          ? c.missions.map((m) => row(`${MISSION_TYPES[m.type]?.icon ?? '⛵'} ${MISSION_TYPES[m.type]?.name ?? m.type} → ${escapeHtml(String(m.targetName ?? ''))}`, `${unitList(m.units)}<br><span class="muted small">${m.phase ?? ''} · ${when(m.phase === 'vuelta' ? m.back : m.arrive)}</span>`)).join('')
+          : '<p class="muted small">Ninguna en el mar.</p>';
+        return `<div class="cs-dgrid">
+          ${card('En casa', 'shield', `${row('Tropas y barcos', Object.keys(c.units).length ? unitList(c.units) : '<span class="muted">nadie</span>')}${Object.keys(c.sheltered).length ? row('En el refugio', unitList(c.sheltered)) : ''}${c.hero ? row('Almirante', `nivel ${c.hero.level}`) : ''}`)}
+          ${card('Flotas en el mar', 'ship', missions)}
+        </div>`;
+      }
+      case 'actividad': {
+        const st = c?.stats ?? {};
+        const reports = c?.reports?.length ? c.reports.map((r) => row(escapeHtml(r.title ?? r.kind), `<span class="muted small cs-nowrap">${when(r.t)}</span>`)).join('') : '<p class="muted small">Ninguno.</p>';
+        return `<div class="cs-dgrid">
+          ${c ? card('Lo que ha hecho', 'chart', [row('Victorias', fmtNum(st.victories ?? 0)), row('Enemigos abatidos', fmtNum(st.kills ?? 0)), row('Botín', fmtNum(st.loot ?? 0)), row('Victorias contra jugadores', fmtNum(st.pvpWins ?? 0)), row('Ciudades conquistadas', fmtNum(st.conquests ?? 0)), row('Recursos invertidos', fmtNum(st.spent ?? 0))].join('')) : ''}
+          ${card('Lo último que ha escrito', 'chat', chat)}
+          ${c ? card('Últimos informes', 'note', reports) : ''}
+        </div>`;
+      }
+      case 'moderacion':
+        return `<div class="cs-dgrid">
+          ${note || card('Nota de la moderación', 'note', `<p class="muted small">Sin nota. Solo la ven los moderadores.</p><div class="cs-actions">${btn('Escribir una nota', 'data-drawer="note"', { ic: 'edit' })}</div>`, { cls: 'cs-wide' })}
+          ${p.bot ? card('Señales de bot', 'bot', `<ul class="cs-ul">${p.bot.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`) : ''}
+          ${card('Historial de moderación', 'clock', '<div data-plog><p class="muted small">Cargando…</p></div>', { cls: p.bot ? '' : 'cs-wide' })}
+        </div>`;
+    }
+    // Resumen
+    if (!c) return `<div class="cs-dgrid">${card('Sin ciudad', 'home', '<p class="muted">Aún no la ha fundado (o la perdió). Desde aquí puedes dejarle una nota o sancionarlo.</p>', { cls: 'cs-wide' })}${note}</div>`;
     const busy = [
-      c.queue ? `🔨 ${BUILDINGS[c.queue.id]?.name ?? c.queue.id} → ${c.queue.level} · ${when(c.queue.end)}` : '',
-      c.researchQueue ? `📚 ${RESEARCH[c.researchQueue.id]?.name ?? c.researchQueue.id} → ${c.researchQueue.level} · ${when(c.researchQueue.end)}` : '',
-      c.blockade ? `⛓️ Bloqueado por ${escapeHtml(c.blockade)}` : '',
-      c.occupied ? `🦅 Ocupado por ${escapeHtml(c.occupied)}` : '',
+      c.queue ? chip(`${BUILDINGS[c.queue.id]?.name ?? c.queue.id} → ${c.queue.level} · ${when(c.queue.end)}`, '', 'home') : '',
+      c.researchQueue ? chip(`${RESEARCH[c.researchQueue.id]?.name ?? c.researchQueue.id} → ${c.researchQueue.level} · ${when(c.researchQueue.end)}`, '', 'chart') : '',
+      c.blockade ? chip(`Bloqueado por ${escapeHtml(c.blockade)}`, 'bad', 'ship') : '',
+      c.occupied ? chip(`Ocupado por ${escapeHtml(c.occupied)}`, 'bad', 'flag') : '',
     ].filter(Boolean);
-    const missions = c.missions.length
-      ? c.missions.map((m) => row(`${MISSION_TYPES[m.type]?.icon ?? '⛵'} ${MISSION_TYPES[m.type]?.name ?? m.type} → ${escapeHtml(String(m.targetName ?? ''))}`, `${unitList(m.units)}<br><span class="muted small">${m.phase ?? ''} · ${when(m.phase === 'vuelta' ? m.back : m.arrive)}</span>`)).join('')
-      : '<p class="muted small">Ninguna en el mar.</p>';
-    const colonies = c.colonies.length
-      ? c.colonies.map((col) => row(`🚩 ${escapeHtml(col.name)}`, `${RESOURCES[col.specialty]?.icon ?? ''} nivel ${col.level}${col.raided ? ` · <span class="bad">parada hasta ${when(col.raided)}</span>` : ''}`)).join('')
-      : '<p class="muted small">Ninguna.</p>';
-    const relics = c.relics.length ? c.relics.map((r) => `<span class="cs-tag">${RELICS[r.id]?.icon ?? ''} ${RELICS[r.id]?.name ?? r.id}${r.equipped ? ' ✓' : ''}</span>`).join('') : '<p class="muted small">Ninguna.</p>';
-    const reports = c.reports.length ? c.reports.map((r) => row(escapeHtml(r.title ?? r.kind), `<span class="muted small">${when(r.t)}</span>`)).join('') : '<p class="muted small">Ninguno.</p>';
-    const st = c.stats ?? {};
-    const techs = tags(Object.entries(c.research), RESEARCH);
-    return `${head}
-      ${busy.length ? `<p class="cs-busy">${busy.join(' · ')}</p>` : ''}
-      <div class="cs-dgrid">
-        ${tools}
-        ${note}
-        ${box('Recursos', `<div class="cs-resgrid">${res}</div>${row('📦 Almacén', fmtNum(c.capacity))}${row('🙏 Favor', `${fmtNum(c.favor)}${c.god ? ` · ${GODS[c.god]?.icon ?? ''} ${GODS[c.god]?.name ?? c.god}` : ''}`)}`)}
-        ${box('Ejército', `${row('En casa', Object.keys(c.units).length ? unitList(c.units) : '<span class="muted">nadie</span>')}${Object.keys(c.sheltered).length ? row('En el refugio', unitList(c.sheltered)) : ''}${c.hero ? row('Almirante', `nivel ${c.hero.level}`) : ''}<h5>Flotas</h5>${missions}`)}
-        ${box('Edificios', `<div class="cs-tags">${tags(Object.entries(c.buildings), BUILDINGS)}</div>`)}
-        ${box('Tecnologías', techs ? `<div class="cs-tags">${techs}</div>` : '<p class="muted small">Ninguna.</p>')}
-        ${box('Colonias', colonies)}
-        ${box('Reliquias', `<div class="cs-tags">${relics}</div>`)}
-        ${box('Lo que ha hecho', [row('Victorias', fmtNum(st.victories ?? 0)), row('Enemigos abatidos', fmtNum(st.kills ?? 0)), row('Botín', fmtNum(st.loot ?? 0)), row('Victorias contra jugadores', fmtNum(st.pvpWins ?? 0)), row('Ciudades conquistadas', fmtNum(st.conquests ?? 0)), row('Recursos invertidos', fmtNum(st.spent ?? 0))].join(''))}
-        ${botBox}
-        ${box('💬 Lo último que ha escrito', chat)}
-        ${box('Últimos informes', reports)}
-      </div>`;
+    const res = RESOURCE_KEYS.map((r) => {
+      const n = c.production[r] ?? 0;
+      return `<div class="cs-res"><span class="cs-res-top">${RESOURCES[r].icon} ${RESOURCES[r].name}</span><b>${fmtNum(c.resources[r] ?? 0)}</b><small class="${n < 0 ? 'bad' : 'ok'}">${n < 0 ? '' : '+'}${fmtNum(n)}/h</small></div>`;
+    }).join('');
+    const kpi = (k, v) => `<div class="cs-kpi"><span>${k}</span><b>${v}</b></div>`;
+    const army = Object.values(c.units).reduce((a, n) => a + n, 0);
+    return `<div class="cs-dgrid">
+      <div class="cs-kpis cs-wide">${kpi('Puntos', fmtNum(c.score))}${kpi('Tropas y barcos', fmtNum(army))}${kpi('Flotas en el mar', fmtNum(c.missions.length))}${kpi('Colonias', fmtNum(c.colonies.length))}${kpi('Favor', `${fmtNum(c.favor)}${c.god ? ` <span class="muted small">${GODS[c.god]?.icon ?? ''} ${GODS[c.god]?.name ?? c.god}</span>` : ''}`)}</div>
+      ${busy.length ? card('En marcha', 'clock', `<div class="cs-busy">${busy.join('')}</div>`, { cls: 'cs-wide' }) : ''}
+      ${note}
+      ${card('Recursos', 'gift', `<div class="cs-resgrid">${res}</div><div style="margin-top:10px">${row('Almacén', fmtNum(c.capacity))}</div>`, { cls: 'cs-wide', more: btn('Dar o quitar', 'data-drawer="give"', { kind: 'ghost', ic: 'plus' }) })}
+    </div>`;
   }
 
-  /** Los formularios de la ficha: mensaje, recursos o nota (uno a la vez, debajo de las herramientas). */
-  #panel(kind) {
-    const box = this.body.querySelector('[data-panel-box]');
-    if (!box) return;
-    if (box.dataset.kind === kind && !box.hidden) {
-      box.hidden = true;
-      box.dataset.kind = '';
+  /** El historial de moderación del jugador (pestaña Moderación): lo del registro dirigido a él. */
+  async #loadPlayerLog() {
+    const name = this.player?.name;
+    const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
+    const box = this.body.querySelector('[data-plog]');
+    if (!box || this.player?.name !== name || this.tab !== 'moderacion') return;
+    if (!res) {
+      box.innerHTML = '<p class="muted small">No se ha podido cargar el registro.</p>';
       return;
     }
-    box.dataset.kind = kind;
-    box.hidden = false;
-    const name = escapeHtml(this.player?.name ?? '');
-    if (kind === 'message') {
-      box.innerHTML = `<form data-form="message" class="stack">
-        <p class="muted small">Le llega al correo del juego, de tu parte (puede contestarte; si no tienes ciudad, la respuesta va al buzón de moderación).</p>
-        <input name="subject" maxlength="70" placeholder="Asunto" />
-        <textarea name="text" rows="4" maxlength="2000" required placeholder="Mensaje para ${name}"></textarea>
-        <button class="primary small">Enviar a ${name}</button></form>`;
-    } else if (kind === 'give') {
-      box.innerHTML = `<form data-form="give" class="stack">
-        <p class="muted small">Cantidades positivas para dar y negativas para quitar. Le llega un aviso si le das algo.</p>
-        <div class="cs-givegrid">${RESOURCE_KEYS.map((r) => `<label><span>${RESOURCES[r].icon} ${RESOURCES[r].name}</span><input name="${r}" type="number" step="1" placeholder="0" /></label>`).join('')}</div>
-        <input name="note" maxlength="120" placeholder="Motivo (lo verá: «una compensación por…»)" />
-        <button class="primary small">Aplicar</button></form>`;
-    } else if (kind === 'note') {
-      box.innerHTML = `<form data-form="note" class="stack">
-        <p class="muted small">Solo la ven los moderadores. Déjala vacía para borrarla.</p>
-        <textarea name="text" rows="4" maxlength="1000" placeholder="Por ejemplo: avisado el 12/12 por insultar en el chat">${escapeHtml(this.player?.note?.text ?? '')}</textarea>
-        <button class="primary small">Guardar la nota</button></form>`;
+    const log = playerLog([...res.log, ...(portal?.log ?? [])], name);
+    box.innerHTML = log.length
+      ? `<ul class="cs-timeline">${log.map((l) => `<li><b>${escapeHtml(l.action)}</b> <span class="muted">por ${escapeHtml(l.by)}</span><small>${when(l.t)}${l.detail ? ` · ${escapeHtml(l.detail)}` : ''}</small></li>`).join('')}</ul>`
+      : '<p class="muted small">Ninguna acción de moderación sobre este jugador.</p>';
+  }
+
+  #showTab(tab) {
+    this.tab = tab;
+    this.#closeMenu();
+    for (const b of this.body.querySelectorAll('[data-tab]')) {
+      b.classList.toggle('on', b.dataset.tab === tab);
+      b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     }
-    box.querySelector('input, textarea')?.focus();
+    const box = this.body.querySelector('[data-tabbody]');
+    if (box && this.player) box.innerHTML = this.#tabHtml(this.player);
+    if (tab === 'moderacion') this.#loadPlayerLog();
+  }
+
+  /** El menú «Más» de la ficha. */
+  #toggleMenu(anchor) {
+    if (this.body.querySelector('.cs-menu')) return this.#closeMenu();
+    const p = this.player;
+    if (!p) return;
+    const c = p.city;
+    const item = (label, ic, attrs, cls = '') => `<button type="button" role="menuitem" class="${cls}" ${attrs}>${icon(ic, 16)}${label}</button>`;
+    const menu = document.createElement('div');
+    menu.className = 'cs-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = [
+      c ? `<a role="menuitem" href="?ver=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">${icon('eye', 16)}Ver su ciudad en 3D</a>` : '',
+      item('Contraseña temporal', 'key', 'data-mod="reset"'),
+      item('Cambiar el nombre', 'edit', 'data-mod="rename"'),
+      c ? `<hr />${item('Mandar piratas', 'flag', 'data-mod="piratas"')}${item('Mandar un visitante', 'ship', 'data-mod="visitante"')}` : '',
+      '<hr />',
+      item('Echar (cerrar sesiones)', 'door', 'data-mod="kick"', 'is-danger'),
+    ].join('');
+    anchor.closest('.cs-menuwrap').appendChild(menu);
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+
+  /** El cuadro de sanciones: silencios, quitar el silencio, echar y suspender o readmitir. */
+  #sanction() {
+    const p = this.player;
+    if (!p) return;
+    this.#closeMenu();
+    const opt = (title, text, ic, attrs, cls = '') => `<button type="button" class="cs-opt ${cls}" ${attrs}><span class="cs-opt-ico">${icon(ic, 18)}</span><span><b>${title}</b><span>${text}</span></span></button>`;
+    this.overlay.innerHTML = `<div class="cs-scrim" data-action="close-overlay"></div>
+      <div class="cs-dialog" role="dialog" aria-modal="true" aria-labelledby="cs-sanction-h">
+        <div class="cs-dialog-h">${icon('ban', 18)}<h3 id="cs-sanction-h">Sancionar a ${escapeHtml(p.name)}</h3>${btn('', 'data-action="close-overlay" title="Cerrar" aria-label="Cerrar"', { kind: 'ghost', ic: 'close', only: true })}</div>
+        <div class="cs-dialog-b">
+          <p>Cada sanción queda apuntada en el registro de moderación.</p>
+          <h5 class="cs-lab">Silenciar en el chat y el foro</h5>
+          <div class="cs-optrow" style="margin:8px 0 16px">${btn('1 hora', 'data-mod="mute" data-minutes="60"', { ic: 'mute', sm: false })}${btn('24 horas', 'data-mod="mute" data-minutes="1440"', { ic: 'mute', sm: false })}${btn('7 días', 'data-mod="mute" data-minutes="10080"', { ic: 'mute', sm: false })}</div>
+          <div class="cs-optlist">
+            ${p.mutedUntil ? opt('Quitar el silencio', `Silenciado hasta ${when(p.mutedUntil)}`, 'check', 'data-mod="mute" data-minutes="0"') : ''}
+            ${opt('Echar', 'Cierra todas sus sesiones: tendrá que volver a entrar.', 'door', 'data-mod="kick"')}
+            ${p.banned ? opt('Readmitir', `Suspendido${p.banned.reason ? `: ${escapeHtml(p.banned.reason)}` : ''}. Podrá volver a entrar.`, 'check', 'data-mod="unban"') : opt('Suspender la cuenta', 'No podrá entrar hasta que lo readmitas. Se te pedirá el motivo.', 'ban', 'data-mod="ban"', 'is-danger')}
+          </div>
+        </div>
+      </div>`;
+    this.overlay.querySelector('.cs-b, .cs-opt')?.focus();
+  }
+
+  /** El cajón de la derecha con un formulario: mensaje, recursos o nota. */
+  #drawer(kind) {
+    const p = this.player;
+    if (!p) return;
+    this.#closeMenu();
+    const name = escapeHtml(p.name);
+    const head = { message: ['mail', `Mensaje para ${name}`], give: ['gift', `Recursos de ${name}`], note: ['note', `Nota sobre ${name}`] }[kind];
+    if (!head) return;
+    let body = '';
+    let ok = '';
+    if (kind === 'message') {
+      body = `<p class="muted small">Le llega al correo del juego, de tu parte. Puede contestarte; si no tienes ciudad, la respuesta va al buzón de moderación.</p>
+        <label class="cs-field">Asunto<input name="subject" maxlength="70" placeholder="Asunto" /></label>
+        <label class="cs-field">Mensaje<textarea name="text" rows="9" maxlength="2000" required placeholder="Escribe el mensaje para ${name}"></textarea></label>`;
+      ok = `${icon('mail', 15)}Enviar`;
+    } else if (kind === 'give') {
+      body = `<p class="muted small">Cantidades positivas para dar y negativas para quitar. Si le das algo, le llega un aviso con el motivo.</p>
+        <div class="cs-givegrid">${RESOURCE_KEYS.map((r) => `<label class="cs-field"><span>${RESOURCES[r].icon} ${RESOURCES[r].name} <span class="muted">· tiene ${fmtNum(p.city?.resources?.[r] ?? 0)}</span></span><input name="${r}" type="number" step="1" placeholder="0" /></label>`).join('')}</div>
+        <label class="cs-field">Motivo<input name="note" maxlength="120" placeholder="Lo verá: «una compensación por…»" /></label>`;
+      ok = `${icon('check', 15)}Aplicar`;
+    } else {
+      body = `<p class="muted small">Solo la ven los moderadores. Déjala vacía para borrarla.</p>
+        <label class="cs-field">Nota<textarea name="text" rows="9" maxlength="1000" placeholder="Por ejemplo: avisado el 12/12 por insultar en el chat">${escapeHtml(p.note?.text ?? '')}</textarea></label>`;
+      ok = `${icon('check', 15)}Guardar la nota`;
+    }
+    this.overlay.innerHTML = `<div class="cs-scrim" data-action="close-overlay"></div>
+      <aside class="cs-drawer" role="dialog" aria-modal="true" aria-label="${head[1]}">
+        <form data-form="${kind}">
+          <div class="cs-drawer-h">${icon(head[0], 18)}<h3>${head[1]}</h3>${btn('', 'data-action="close-overlay" title="Cerrar" aria-label="Cerrar"', { kind: 'ghost', ic: 'close', only: true })}</div>
+          <div class="cs-drawer-b stack">${body}</div>
+          <div class="cs-drawer-f"><button type="button" class="cs-b" data-action="close-overlay">Cancelar</button><button class="cs-b is-primary">${ok}</button></div>
+        </form>
+      </aside>`;
+    this.overlay.querySelector('input, textarea')?.focus();
   }
 
   async #moderate(op, name, minutes) {
     if (!name) return;
+    this.#closeOverlay();
     const body = { name };
     if (op === 'ban') {
       const reason = (await askPrompt(`¿Por qué suspendes a ${name}?`, { title: 'Suspender la cuenta', icon: '🚫', ok: 'Suspender' })) ?? '';
@@ -543,7 +795,8 @@ class AdminConsole {
     }
     const res = await this.#call('POST', `/api/admin/${op}`, body);
     if (res) {
-      this.toast(op === 'kick' ? `🚪 ${name}: sesiones cerradas` : 'Hecho', 'success');
+      const done = { kick: `🚪 ${name}: sesiones cerradas`, ban: `⛔ ${name} suspendido`, unban: `✅ ${name} readmitido`, mute: Number(minutes) ? `🔇 ${name} silenciado` : `🔈 ${name} ya puede escribir` };
+      this.toast(done[op] ?? 'Hecho', 'success');
       this.#loadPlayers();
       this.#openPlayer(name);
     }
@@ -582,11 +835,11 @@ class AdminConsole {
 
   #renderChat() {
     this.body.innerHTML = `<div class="cs-chat">
-      <div class="cs-filters">${CHAT_FILTERS.map(([id, name]) => `<button class="cs-pill${this.chatFilter === id ? ' on' : ''}" data-chat-filter="${id}">${name}</button>`).join('')}</div>
+      <div><div class="cs-seg">${CHAT_FILTERS.map(([id, name]) => `<button class="${this.chatFilter === id ? 'on' : ''}" data-chat-filter="${id}">${name}</button>`).join('')}</div></div>
       <div class="cs-log" data-log></div>
       <form class="cs-say" data-form="say">
-        <input name="text" maxlength="300" autocomplete="off" placeholder="Escribe en el general o un comando (/comandos)" />
-        <button class="primary small">Enviar</button>
+        <input name="text" maxlength="300" autocomplete="off" placeholder="Escribe en el general o un comando (/comandos)" aria-label="Mensaje o comando" />
+        <button class="cs-b is-primary">${icon('chat', 15)}Enviar</button>
       </form>
     </div>`;
     this.#paintChat(true);
@@ -599,6 +852,14 @@ class AdminConsole {
     this.chatAfter = Math.max(this.chatAfter, ...res.messages.map((m) => m.id));
     if (this.section === 'chat') this.#paintChat(false);
     if (this.section === 'resumen') this.#paintSummaryChat();
+  }
+
+  /** Un mensaje del chat (con el botón de borrar en la sección Chat). */
+  #msgHtml(m, del) {
+    const time = new Date(m.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    const ch = m.channel && m.channel !== 'global' ? `<span class="cs-ch ${m.channel.startsWith('a:') ? 'ally' : 'feat'}">${escapeHtml(m.label ?? '')}</span>` : '';
+    const who = m.system ? '' : `<button class="cs-who-btn" data-player-open="${escapeHtml(m.name ?? '')}">${escapeHtml(m.name ?? '')}</button>${m.title ? ` <span class="muted small">${escapeHtml(m.title)}</span>` : ''} `;
+    return `<div class="cs-msg${m.system ? ' system' : ''}"><time>${time}</time><div class="cs-mtext">${ch}${who}<span>${richText(m.text)}</span></div>${del ? `<button class="cs-del" data-delete="${m.id}" title="Borrar el mensaje" aria-label="Borrar el mensaje">${icon('trash', 14)}</button>` : ''}</div>`;
   }
 
   #paintChat(force) {
@@ -614,66 +875,56 @@ class AdminConsole {
         .map((m) => {
           const d = new Date(m.t).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
           const sep = d !== day ? `<div class="cs-day">${(day = d)}</div>` : '';
-          const time = new Date(m.t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-          const ch = m.channel === 'global' ? '' : `<span class="cs-ch ${m.channel.startsWith('a:') ? 'ally' : 'feat'}">${escapeHtml(m.label)}</span>`;
-          const who = m.system ? '' : `<button class="cs-who-btn" data-player-open="${escapeHtml(m.name ?? '')}">${escapeHtml(m.name ?? '')}</button>${m.title ? ` <span class="muted small">${escapeHtml(m.title)}</span>` : ''} `;
-          return `${sep}<div class="cs-msg${m.system ? ' system' : ''}"><time>${time}</time><div class="cs-mtext">${ch}${who}<span>${richText(m.text)}</span></div><button class="cs-del" data-delete="${m.id}" title="Borrar el mensaje">✕</button></div>`;
+          return sep + this.#msgHtml(m, true);
         })
-        .join('') || '<p class="muted">Aún no hay mensajes.</p>';
+        .join('') || empty('chat', 'Aún no hay mensajes');
     if (near) log.scrollTop = log.scrollHeight;
   }
 
   // ── Moderación ──────────────────────────────────────────────────────────────
 
+  #paintModTabs() {
+    const box = this.body.querySelector('[data-modtabs]');
+    if (!box) return;
+    box.innerHTML = MOD_TABS.map(([id, ic, name, key]) => {
+      const n = key ? (this.info?.[key] ?? 0) : 0;
+      return `<button class="${this.modTab === id ? 'on' : ''}" data-mod-tab="${id}">${icon(ic, 15)}${name}${n ? `<span class="cs-n">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+    }).join('');
+  }
+
   async #renderModeration() {
-    const tabs = MOD_TABS.map(([id, name]) => `<button class="cs-pill${this.modTab === id ? ' on' : ''}" data-mod-tab="${id}">${name}</button>`).join('');
-    this.body.innerHTML = `<div class="cs-pad"><div class="cs-filters">${tabs}</div><div data-modbox><p class="muted">Cargando…</p></div></div>`;
+    this.body.innerHTML = `<div class="cs-pad"><div class="cs-seg" data-modtabs></div><div data-modbox style="margin-top:16px"><p class="muted">Cargando…</p></div></div>`;
+    this.#paintModTabs();
     const box = this.body.querySelector('[data-modbox]');
     const tab = this.modTab;
     let html = '';
+    const list = (items) => `<section class="cs-card"><div class="cs-inbox">${items.map((it) => this.#itemHtml(it)).join('')}</div></section>`;
     if (tab === 'denuncias') {
       const res = await this.#call('GET', '/api/admin/reports');
       if (!res) return;
-      html = res.reports.length
-        ? res.reports
-            .map(
-              (r) => `<section class="cs-card"><div class="cs-row"><span><b>${escapeHtml(r.author)}</b> en «${escapeHtml(r.title)}»</span><span class="muted small">${when(r.t)}</span></div>
-              <blockquote class="cs-quote">${escapeHtml(r.text)}</blockquote>
-              <p class="muted small">🚩 ${r.by.length} ${r.by.length === 1 ? 'denuncia' : 'denuncias'}: ${r.by.map(escapeHtml).join(', ')}</p>
-              <div class="cs-actions"><button class="danger small" data-report="delete" data-thread="${r.thread}" data-post="${r.post}">🗑️ Borrar el mensaje</button><button class="ghost small" data-report="dismiss" data-thread="${r.thread}" data-post="${r.post}">✓ Descartar</button><button class="ghost small" data-player-open="${escapeHtml(r.author)}">👤 Ficha del autor</button></div></section>`,
-            )
-            .join('')
-        : '<div class="cs-empty"><span>✅</span><p>No hay denuncias pendientes en el foro.</p></div>';
+      html = res.reports.length ? list(res.reports.map((r) => ({ ...r, kind: 'report' }))) : empty('check', 'No hay denuncias pendientes', 'Cuando alguien denuncie un mensaje del foro, saldrá aquí.');
     } else if (tab === 'buzon') {
       const res = await this.#call('GET', '/api/admin/inbox');
       if (!res) return;
-      const mail = res.mail.length
-        ? res.mail
-            .map(
-              (m) => `<section class="cs-card${m.read ? '' : ' unread'}"><div class="cs-row"><span><b>${escapeHtml(m.from)}</b> · ${escapeHtml(m.subject)}</span><span class="muted small">${when(m.t)}</span></div>
-              <p class="cs-pre">${escapeHtml(m.text)}</p>
-              <div class="cs-actions"><button class="ghost small" data-reply="${escapeHtml(m.from)}" data-subject="${escapeHtml(m.subject)}">↩️ Contestar</button>${m.read ? '' : `<button class="ghost small" data-inbox="read" data-id="${m.id}">✓ Leído</button>`}<button class="ghost small" data-inbox="delete" data-id="${m.id}">🗑️</button></div></section>`,
-            )
-            .join('')
-        : '<p class="muted">No hay mensajes en el buzón de moderación.</p>';
+      const mail = res.mail.length ? list(res.mail.map((m) => ({ ...m, kind: 'mail' }))) : empty('inbox', 'El buzón está vacío', 'Aquí llegan las respuestas de los jugadores a los mensajes de la moderación.');
       const bugs = res.bugs.length
-        ? res.bugs.map((b) => `<details class="cs-card"><summary><b>#${b.id}</b> ${escapeHtml(b.user)} · ${escapeHtml(b.text.slice(0, 80))} <span class="muted small">${when(b.t)}</span></summary><p class="cs-pre">${escapeHtml(b.text)}</p><p class="muted small cs-pre">${escapeHtml(Object.entries(b.context ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n'))}</p></details>`).join('')
+        ? res.bugs.map((b) => `<details class="cs-card"><summary><b>#${b.id}</b> ${escapeHtml(b.user)} · ${escapeHtml(b.text.slice(0, 80))} <span class="muted small">${when(b.t)}</span></summary><div class="cs-card-b"><p class="cs-pre">${escapeHtml(b.text)}</p><p class="muted small cs-pre">${escapeHtml(Object.entries(b.context ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n'))}</p></div></details>`).join('')
         : '<p class="muted">Nadie ha avisado de ningún fallo.</p>';
-      html = `<h3 class="cs-h3">📥 Mensajes para la moderación</h3>${mail}<h3 class="cs-h3">🐞 Fallos que han avisado los jugadores</h3>${bugs}`;
+      html = `${mail}<h3 class="cs-h3">${icon('alert', 16)}Fallos que han avisado los jugadores</h3><div class="cs-stackc">${bugs}</div>`;
     } else if (tab === 'bots') {
       const res = await this.#call('GET', '/api/admin/bots');
       if (!res) return;
       html = res.bots.length
-        ? `<p class="muted small">Se les pide una comprobación de vez en cuando y sus acciones van más despacio. Revisa su ficha antes de sancionar.</p>${res.bots.map((b) => `<section class="cs-card"><div class="cs-row"><span><b>${escapeHtml(b.name)}</b></span><button class="ghost small" data-player-open="${escapeHtml(b.name)}">👤 Ficha</button></div><ul class="cs-ul">${b.why.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul></section>`).join('')}`
-        : '<div class="cs-empty"><span>🤖</span><p>Ahora mismo nadie parece un programa.</p></div>';
+        ? `<p class="muted small" style="margin:0 0 12px">Se les pide una comprobación de vez en cuando y sus acciones van más despacio. Revisa su ficha antes de sancionar.</p>${list(res.bots.map((b) => ({ ...b, kind: 'bot' })))}`
+        : empty('bot', 'Nadie parece un programa', 'Los jugadores con señales de bot saldrán aquí.');
     } else if (tab === 'registro') {
       // (lo de este universo y lo del portal: suspensiones, nombres, contraseñas…)
       const [res, portal] = await Promise.all([this.#call('GET', '/api/admin/log'), universeId() ? api('GET', '/api/admin/portal-log').catch(() => null) : null]);
       if (!res) return;
       if (portal) res.log = [...res.log, ...portal.log].sort((a, b) => b.t - a.t);
       html = res.log.length
-        ? `<div class="cs-card cs-scrollx"><table class="cs-table"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>A quién</th><th>Detalle</th></tr></thead><tbody>${res.log.map((l) => `<tr><td class="muted small">${when(l.t)}</td><td>${escapeHtml(l.by)}</td><td>${escapeHtml(l.action)}</td><td>${l.target ? `<button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}</td><td class="muted small">${escapeHtml(l.detail ?? '')}</td></tr>`).join('')}</tbody></table></div>`
-        : '<p class="muted">Aún no hay nada en el registro. Cada acción de moderación (sanciones, recursos, mensajes, eventos, anuncios…) se apunta aquí.</p>';
+        ? `<section class="cs-card cs-scrollx"><table class="cs-table"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>A quién</th><th>Detalle</th></tr></thead><tbody>${res.log.map((l) => `<tr><td class="muted small cs-nowrap">${when(l.t)}</td><td>${escapeHtml(l.by)}</td><td>${escapeHtml(l.action)}</td><td>${l.target ? `<button class="cs-who-btn" data-player-open="${escapeHtml(l.target)}">${escapeHtml(l.target)}</button>` : ''}</td><td class="muted small">${escapeHtml(l.detail ?? '')}</td></tr>`).join('')}</tbody></table></section>`
+        : empty('clock', 'El registro está vacío', 'Cada acción de moderación (sanciones, recursos, mensajes, eventos, anuncios…) se apunta aquí.');
     }
     if (this.section === 'moderacion' && this.modTab === tab) box.innerHTML = html;
   }
@@ -688,39 +939,39 @@ class AdminConsole {
     const themes = Object.entries(FEAT_THEMES).map(([k, t]) => `<option value="${k}">${t.icon} ${t.name ?? k}</option>`).join('');
     const visitors = Object.entries(VISITORS).map(([k, v]) => `<option value="${k}">${v.icon} ${v.name ?? k}</option>`).join('');
     // (los avisos por correo: el vigente a la vista y los antiguos plegados)
-    const mailRow = ([k, name]) => `<div class="cs-row"><span>${name}</span><span class="cs-nowrap"><button class="ghost small" data-mail="${k}" data-test="1">Prueba</button> <button class="danger small" data-mail="${k}">Enviar</button></span></div>`;
+    const mailRow = ([k, name]) => `<div class="cs-row plain"><span>${name}</span><span class="cs-nowrap">${btn('Prueba', `data-mail="${k}" data-test="1"`)} ${btn('Enviar a todos', `data-mail="${k}"`, { kind: 'danger-soft', ic: 'mail' })}</span></div>`;
     const [current, ...older] = [['aplazamiento', 'Aplazamiento de la reapertura del 21 de diciembre'], ['cierre', 'Cierre por mantenimiento (viernes 11)'], ['reapertura', 'Reapertura de octubre'], ['retraso', 'Retraso de la reapertura de octubre']];
+    const inline = (form, label, fields) => `<form data-form="${form}" class="cs-inline"><span class="cs-lab">${label}</span><span class="cs-inline-f">${fields}</span></form>`;
     this.body.innerHTML = `<div class="cs-pad cs-server">
       <div class="cs-col">
-      <section class="cs-card"><h4>🛠️ Mantenimiento</h4>
-        <p>${i?.maintenance ? `<span class="bad">Cerrado</span> · ${escapeHtml(i.maintenance)}` : '<span class="ok">Abierto</span> · los jugadores pueden entrar.'}</p>
-        ${i?.scheduledClose ? `<p class="muted small">⏰ Cierre programado: ${when(i.scheduledClose)}</p>` : ''}
-        <form data-form="maintenance" class="stack">
-          ${i?.maintenance ? '' : '<textarea name="text" rows="3" maxlength="300" placeholder="Aviso que verán en la portada (opcional)"></textarea>'}
-          <div class="cs-actions">${i?.maintenance ? '<button class="primary small" name="op" value="off">✅ Abrir el juego</button>' : '<button class="danger small" name="op" value="on">🛠️ Cerrar el juego</button>'}</div>
-        </form>
-      </section>
-      <section class="cs-card"><h4>📢 Anuncio para todos</h4>
-        <form data-form="broadcast" class="stack"><textarea name="text" rows="3" maxlength="300" required placeholder="Lo verán todos en el chat, resaltado"></textarea><button class="primary small">Publicar</button></form>
-      </section>
-      <section class="cs-card"><h4>✉️ Correos a todos</h4>
-        <p class="muted small">«Prueba» te llega solo a ti; «Enviar», a todas las cuentas (no se repite en 12 h).</p>
-        ${mailRow(current)}
-        <details class="cs-older"><summary class="muted small">Avisos anteriores (${older.length})</summary>${older.map(mailRow).join('')}</details>
-      </section>
+        ${card(
+          'Mantenimiento',
+          'server',
+          `<div class="cs-state ${i?.maintenance ? 'bad' : 'ok'}">${icon(i?.maintenance ? 'ban' : 'check', 16)}${i?.maintenance ? 'Cerrado' : 'Abierto: los jugadores pueden entrar'}</div>
+          ${i?.maintenance ? `<p class="muted small cs-pre">${escapeHtml(i.maintenance)}</p>` : ''}
+          ${i?.scheduledClose ? row('Cierre programado', when(i.scheduledClose)) : ''}
+          <form data-form="maintenance" class="stack" style="margin-top:10px">
+            ${i?.maintenance ? '' : '<textarea name="text" rows="3" maxlength="300" placeholder="Aviso que verán en la portada (opcional)"></textarea>'}
+            <div>${i?.maintenance ? `<button class="cs-b is-primary" name="op" value="off">${icon('check', 15)}Abrir el juego</button>` : `<button class="cs-b is-danger" name="op" value="on">${icon('ban', 15)}Cerrar el juego</button>`}</div>
+          </form>`,
+        )}
+        ${card('Anuncio para todos', 'alert', `<form data-form="broadcast" class="stack"><textarea name="text" rows="3" maxlength="300" required placeholder="Lo verán todos en el chat, resaltado"></textarea><div><button class="cs-b is-primary">Publicar</button></div></form>`)}
+        ${card('Correos a todos', 'mail', `<p class="muted small" style="margin:0 0 6px">«Prueba» te llega solo a ti; «Enviar a todos», a todas las cuentas (no se repite en 12 h).</p>${mailRow(current)}<details class="cs-older"><summary>Avisos anteriores (${older.length})</summary>${older.map(mailRow).join('')}</details>`)}
       </div>
       <div class="cs-col">
-      <section class="cs-card"><h4>🌍 Eventos</h4>
-        <form data-form="season" class="cs-inline"><span class="cs-lab">Temporada</span><select name="id">${seasons}</select><input name="hours" type="number" min="0.1" max="72" step="0.5" value="6" title="Horas" /><button class="ghost small">Empezar</button><button class="ghost small" name="off" value="1">⏹️ Terminar</button></form>
-        <form data-form="feat" class="cs-inline"><span class="cs-lab">Gesta</span><select name="theme">${themes}</select><input name="site" placeholder="Continente (opcional)" /><input name="minutes" type="number" min="1" placeholder="Min. de presagios" /><button class="ghost small">Lanzar</button></form>
-        <form data-form="horde" class="cs-inline"><span class="cs-lab">Horda</span><input name="site" placeholder="Continente (opcional)" /><button class="ghost small">🔥 Lanzar</button></form>
-        <form data-form="visit" class="cs-inline"><span class="cs-lab">Visita</span><input name="name" required placeholder="Jugador" list="cs-names" /><select name="kind"><option value="piratas">🏴‍☠️ Piratas</option>${visitors}</select><button class="ghost small">Mandar</button></form>
-        <datalist id="cs-names">${this.players.map((p) => `<option value="${escapeHtml(p.name)}">`).join('')}</datalist>
-        <div class="cs-actions"><button class="ghost small" data-event="kraken">🐙 Despertar al Kraken</button><button class="ghost small" data-event="competicion">🏅 Terminar la competición semanal</button></div>
-      </section>
-      <section class="cs-card"><h4>🏚️ Abandonos</h4><p class="muted small">Las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con el día y la hora.</p><button class="ghost small" data-action="abandons">Ver la lista</button></section>
+        ${card(
+          'Eventos',
+          'globe',
+          `${inline('season', 'Temporada', `<select name="id" aria-label="Temporada">${seasons}</select><input name="hours" type="number" min="0.1" max="72" step="0.5" value="6" title="Horas" aria-label="Horas" /><button class="cs-b sm">Empezar</button><button class="cs-b sm is-ghost" name="off" value="1">Terminar</button>`)}
+          ${inline('feat', 'Gesta', `<select name="theme" aria-label="Tema">${themes}</select><input name="site" placeholder="Continente (opcional)" /><input name="minutes" type="number" min="1" placeholder="Min. presagios" /><button class="cs-b sm">Lanzar</button>`)}
+          ${inline('horde', 'Horda', `<input name="site" placeholder="Continente (opcional)" /><button class="cs-b sm">Lanzar</button>`)}
+          ${inline('visit', 'Visita', `<input name="name" required placeholder="Jugador" list="cs-names" /><select name="kind" aria-label="Tipo"><option value="piratas">🏴‍☠️ Piratas</option>${visitors}</select><button class="cs-b sm">Mandar</button>`)}
+          <datalist id="cs-names">${this.players.map((p) => `<option value="${escapeHtml(p.name)}">`).join('')}</datalist>
+          <div class="cs-actions">${btn('Despertar al Kraken', 'data-event="kraken"', { ic: 'alert' })}${btn('Terminar la competición semanal', 'data-event="competicion"', { ic: 'flag' })}</div>`,
+        )}
+        ${card('Abandonos', 'door', `<p class="muted small" style="margin:0 0 10px">Las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con el día y la hora.</p>${btn('Ver la lista', 'data-action="abandons"', { ic: 'eye' })}`)}
       </div>
-      <details class="cs-card cs-wide"><summary><b>⌨️ Comandos del chat</b></summary>${adminCommandRows().map(([c, t]) => `<div class="cs-row small"><span>${c}</span><span>${t}</span></div>`).join('')}</details>
+      <details class="cs-card cs-wide" style="grid-column:1/-1"><summary class="cs-h3" style="margin:0">${icon('chat', 16)}Comandos del chat</summary><div class="cs-card-b">${adminCommandRows().map(([c, t]) => `<div class="cs-cmd"><span>${c}</span><span>${t}</span></div>`).join('')}</div></details>
     </div>`;
   }
 
@@ -745,11 +996,21 @@ class AdminConsole {
     return res;
   }
 
+  /** Tras resolver algo de la bandeja o de Moderación: se vuelve a pedir lo que se ve. */
+  #afterResolve() {
+    this.#refreshInfo();
+    if (this.section === 'resumen') this.#loadInbox();
+    else if (this.section === 'moderacion') this.#renderModeration();
+  }
+
   // ── Eventos de la página ────────────────────────────────────────────────────
 
   async #click(e) {
     const t = e.target;
     if (t === this.modal || t.closest('#modal [data-action="close-modal"]')) return this.closeModal();
+    if (t.closest('[data-action="close-overlay"]')) return this.#closeOverlay();
+    // (un clic fuera del menú «Más» lo cierra)
+    if (!t.closest('.cs-menuwrap')) this.#closeMenu();
     const go = t.closest('[data-goto]')?.dataset.goto;
     if (go) {
       const [where, what] = go.split(':');
@@ -772,16 +1033,17 @@ class AdminConsole {
     }
     if (t.closest('[data-action="universes"]')) return goUniverse(null);
     if (t.closest('[data-action="back"]')) return this.#closePlayer();
+    const more = t.closest('[data-action="more"]');
+    if (more) return this.#toggleMenu(more);
+    if (t.closest('[data-action="sanction"]')) return this.#sanction();
+    const tab = t.closest('[data-tab]')?.dataset.tab;
+    if (tab) return this.#showTab(tab);
+    const drawer = t.closest('[data-drawer]')?.dataset.drawer;
+    if (drawer) return this.#drawer(drawer);
     const col = t.closest('[data-sort-col]')?.dataset.sortCol;
     if (col) {
       this.sort = col;
-      const sel = this.body.querySelector('[data-sort]');
-      if (sel) sel.value = col;
-      for (const b of this.body.querySelectorAll('[data-sort-col]')) {
-        b.classList.toggle('on', b.dataset.sortCol === col);
-        b.textContent = b.textContent.replace(' ▾', '') + (b.dataset.sortCol === col ? ' ▾' : '');
-      }
-      return this.#paintList();
+      return this.#renderPlayers();
     }
     const filter = t.closest('[data-filter]')?.dataset.filter;
     if (filter) {
@@ -796,14 +1058,16 @@ class AdminConsole {
     if (open) {
       const name = open.dataset.playerOpen ?? open.dataset.name;
       if (!name) return;
+      if (this.section === 'jugadores') return this.#openPlayer(name);
       this.selected = name;
       this.player = null;
       return this.show('jugadores');
     }
-    const panel = t.closest('[data-panel]')?.dataset.panel;
-    if (panel) return this.#panel(panel);
     const mod = t.closest('[data-mod]');
-    if (mod) return this.#moderate(mod.dataset.mod, this.body.querySelector('.cs-ident')?.dataset.name, mod.dataset.minutes);
+    if (mod) {
+      this.#closeMenu();
+      return this.#moderate(mod.dataset.mod, this.player?.name ?? this.body.querySelector('.cs-ident')?.dataset.name, mod.dataset.minutes);
+    }
     const cf = t.closest('[data-chat-filter]')?.dataset.chatFilter;
     if (cf) {
       this.chatFilter = cf;
@@ -825,32 +1089,24 @@ class AdminConsole {
     const rep = t.closest('[data-report]');
     if (rep) {
       if (rep.dataset.report === 'delete' && !(await askConfirm('¿Borrar este mensaje del foro?', { title: 'Borrar', icon: '🗑️', ok: 'Borrar', danger: true }))) return;
-      if (await this.#call('POST', '/api/admin/report', { thread: Number(rep.dataset.thread), post: Number(rep.dataset.post), op: rep.dataset.report })) {
-        this.toast(rep.dataset.report === 'delete' ? '🗑️ Mensaje borrado' : '✓ Denuncia descartada', 'success');
-        this.#refreshInfo();
-        this.#renderModeration();
-      }
-      return;
+      const ok = await this.#call('POST', '/api/admin/report', { thread: Number(rep.dataset.thread), post: Number(rep.dataset.post), op: rep.dataset.report });
+      if (ok) this.toast(rep.dataset.report === 'delete' ? '🗑️ Mensaje borrado' : '✓ Denuncia descartada', 'success');
+      // (también si falló: puede que otro moderador ya la resolviera)
+      return this.#afterResolve();
     }
     const ib = t.closest('[data-inbox]');
     if (ib) {
-      if (await this.#call('POST', '/api/admin/inbox', { id: Number(ib.dataset.id), op: ib.dataset.inbox })) {
-        this.#refreshInfo();
-        this.#renderModeration();
-      }
-      return;
+      if (ib.dataset.inbox === 'delete' && !(await askConfirm('¿Borrar este mensaje del buzón?', { title: 'Borrar', icon: '🗑️', ok: 'Borrar', danger: true }))) return;
+      await this.#call('POST', '/api/admin/inbox', { id: Number(ib.dataset.id), op: ib.dataset.inbox });
+      return this.#afterResolve();
     }
     const reply = t.closest('[data-reply]');
     if (reply) {
+      this.pendingDrawer = { kind: 'message', subject: `Re: ${reply.dataset.subject.replace(/^🛠️\s*/, '')}`.slice(0, 70) };
       this.selected = reply.dataset.reply;
       this.player = null;
-      this.show('jugadores');
-      setTimeout(() => {
-        this.#panel('message');
-        const subj = this.body.querySelector('[data-form="message"] [name="subject"]');
-        if (subj) subj.value = `Re: ${reply.dataset.subject.replace(/^🛠️\s*/, '')}`.slice(0, 70);
-      }, 600);
-      return;
+      if (this.section === 'jugadores') return this.#openPlayer(this.selected);
+      return this.show('jugadores');
     }
     const ev = t.closest('[data-event]')?.dataset.event;
     if (ev) {
@@ -881,11 +1137,10 @@ class AdminConsole {
   #change(e) {
     if (e.target.matches('[data-sort]')) {
       this.sort = e.target.value;
-      for (const b of this.body.querySelectorAll('[data-sort-col]')) {
-        b.classList.toggle('on', b.dataset.sortCol === this.sort);
-        b.textContent = b.textContent.replace(' ▾', '') + (b.dataset.sortCol === this.sort ? ' ▾' : '');
-      }
-      this.#paintList();
+      const q = this.body.querySelector('[data-search]');
+      const focus = document.activeElement === q;
+      this.#renderPlayers();
+      if (focus) this.body.querySelector('[data-search]')?.focus();
     }
   }
 
@@ -902,6 +1157,8 @@ class AdminConsole {
         const p = this.players.find((x) => x.name.toLowerCase() === q) ?? this.players.find((x) => x.name.toLowerCase().startsWith(q));
         if (!p) return this.toast(`No hay nadie llamado «${data.name}».`, 'error');
         form.reset();
+        form.querySelector('input')?.blur();
+        if (this.section === 'jugadores') return this.#openPlayer(p.name);
         this.selected = p.name;
         this.player = null;
         return this.show('jugadores');
@@ -924,7 +1181,7 @@ class AdminConsole {
       case 'message': {
         if (await this.#call('POST', '/api/admin/message', { name, subject: data.subject, text: data.text })) {
           this.toast(`✉️ Mensaje enviado a ${name}`, 'success');
-          this.#panel('message');
+          this.#closeOverlay();
         }
         return;
       }
@@ -935,6 +1192,7 @@ class AdminConsole {
         if (!(await askConfirm(`¿Aplicar a ${name}: ${list}?`, { title: 'Recursos', icon: '🎁', ok: 'Aplicar' }))) return;
         if (await this.#call('POST', '/api/admin/give', { name, bag, note: data.note })) {
           this.toast(`🎁 ${name}: ${list}`, 'success');
+          this.#closeOverlay();
           this.#openPlayer(name);
         }
         return;
@@ -942,6 +1200,7 @@ class AdminConsole {
       case 'note': {
         if (await this.#call('POST', '/api/admin/note', { name, text: data.text })) {
           this.toast('📝 Nota guardada', 'success');
+          this.#closeOverlay();
           this.#openPlayer(name);
         }
         return;
