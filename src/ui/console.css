@@ -128,13 +128,15 @@
   cursor: not-allowed;
 }
 .cs-b.is-primary {
-  background: var(--cs-accent);
-  border-color: var(--cs-accent);
-  color: var(--cs-accent-ink);
+  /* oro viejo, apagado: no compite con el resto */
+  background: linear-gradient(180deg, #c29a52, #a07a3a);
+  border-color: #8a6a33;
+  color: #1c1307;
   font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 236, 196, 0.25);
 }
 .cs-b.is-primary:hover {
-  background: #f0c55c;
+  background: linear-gradient(180deg, #cfa95f, #ad8644);
 }
 .cs-b.is-danger {
   background: var(--cs-danger);
@@ -1856,7 +1858,7 @@ details.cs-card[open] > summary {
 .cs-map .primary,
 .cs-stats .primary {
   border-radius: 8px;
-  background: var(--cs-accent);
+  background: linear-gradient(180deg, #c29a52, #a07a3a);
   color: var(--cs-accent-ink);
 }
 .cs-map h4,
