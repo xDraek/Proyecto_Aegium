@@ -5,6 +5,7 @@ import { bossLeft, capByRest, effectiveEmpires, featAt, featBoss, featCoop, feat
 import { Game, krakenText, newState, rebuilding } from '../src/game/Game.js';
 import { fmtEs } from '../src/game/num.js';
 import { ABANDON, ACHIEVEMENTS, ALLIANCE_ROLES, BASIC_RELIC_CHANCE, BOARD, BOARD_SECTIONS, BOT_CHECK, WRECK, CONTEST_CATEGORIES, CONTEST_DAYS, CONTEST_PRIZES, FEATS, FEAT_THEMES, HORDE, KRAKEN_RULES, PROTECTION, PVP_RANGE, QUESTS, UNITS, VISITORS, WONDERS, WORLD_EVENTS, WORLD_EVENT_HOURS } from '../src/game/data.js';
+import { checkName, cleanWord } from './nameFilter.js';
 import { merchantCargo, playerCombat, pointsOf, pointsScale, tradeShips, watchRange, wonderLevel, wonderOf, worldEventAt } from '../src/game/rules.js';
 import { BARBARIAN_ARCHERS, BARBARIAN_GARRISONS, CAMP_LOOT, LAIR_GUARDS, coordsOf, distance, nearestImage, wrapRingFor, fixPlaceName, freshPlaceName, fmtCoords, footprint, freshIslandState, generateContinent, generateSector, homeIsland, KRAKEN_LAIR, MACEDONIAN_CITY, MACEDONIAN_RAID, macedonianCity, sectorCenter, sectorVertices, withoutGold } from '../src/game/world.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -101,6 +102,13 @@ function renameGuards(garrison, names = LAIR_GUARDS) {
   }
 }
 const TAG_RE = /^[\p{L}\p{N}]{2,5}$/u;
+/** Lo que se le dice a quien elige un nombre prohibido. */
+const NAME_REFUSED = {
+  jugador: 'Ese nombre no está permitido: elige otro.',
+  ciudad: 'Ese nombre de ciudad no está permitido: elige otro.',
+  alianza: 'Ese nombre de alianza no está permitido: elige otro.',
+  etiqueta: 'Esa etiqueta no está permitida: elige otra.',
+};
 
 /** Los «me gusta» y «no me gusta» de un mensaje del foro, y lo que ha votado quien lo mira (1, -1 o 0). */
 function votesOf(post, userId) {
@@ -134,6 +142,7 @@ export class WorldServer {
     this.role = role;
     // (en un universo: lo que le cuenta el portal, como el mantenimiento)
     this.portalState = { maintenance: null, scheduledClose: null };
+    this.nameLevels = { words: null, seen: new Map() }; // (ver #nameLevel)
     this.users = new Map(); // id → { id, username, pass, created, lastSeen }
     this.byName = new Map(); // nombre en minúsculas → id
     this.byEmail = new Map(); // correo en minúsculas → id
@@ -291,6 +300,8 @@ export class WorldServer {
     city = String(city ?? '').trim() || username;
     if (!NAME_RE.test(username)) throw new UserError('El nombre debe tener entre 3 y 20 letras o números.');
     if (!NAME_RE.test(city)) throw new UserError('El nombre de la ciudad debe tener entre 3 y 20 letras o números.');
+    this.#allowName(username);
+    this.#allowName(city, 'ciudad');
     if (password != null && (typeof password !== 'string' || password.length < 6 || password.length > 100)) throw new UserError('La contraseña debe tener al menos 6 caracteres.');
     if (this.byName.has(username.toLowerCase()) || this.#userTaken(username)) throw new UserError('Ese nombre ya está cogido.');
     if (this.#cityTaken(city)) throw new UserError('Ya hay una ciudad con ese nombre: elige otro.');
@@ -387,7 +398,7 @@ export class WorldServer {
     const close = SCHEDULED_CLOSE && this.meta.scheduledClose?.closed !== SCHEDULED_CLOSE.at && wall < SCHEDULED_CLOSE.at ? SCHEDULED_CLOSE.at : null;
     const mutes = {};
     for (const [id, m] of Object.entries(this.meta.mod ?? {})) if ((m?.mutedUntil ?? 0) > wall) mutes[id] = m.mutedUntil;
-    return { maintenance: this.maintenanceText(), scheduledClose: close, mutes, founderUntil: this.meta.founderUntil ?? null, achievements: this.meta.sharedAchievements ?? {} };
+    return { maintenance: this.maintenanceText(), scheduledClose: close, mutes, founderUntil: this.meta.founderUntil ?? null, achievements: this.meta.sharedAchievements ?? {}, nameWords: this.meta.nameWords ?? null };
   }
 
   /** En el portal: los logros que una cuenta ha ganado en un universo. Devuelve si hay alguno nuevo. */
@@ -413,7 +424,10 @@ export class WorldServer {
 
   /** En un universo: lo que le cuenta el portal (ver portalInfo). */
   applyPortal(info = {}) {
-    this.portalState = { maintenance: info.maintenance ?? null, scheduledClose: info.scheduledClose ?? null };
+    // (las palabras prohibidas solo se cambian si son otras: así no se vuelven a mirar todos los nombres)
+    const words = info.nameWords ?? null;
+    const same = JSON.stringify(words) === JSON.stringify(this.portalState.nameWords ?? null);
+    this.portalState = { maintenance: info.maintenance ?? null, scheduledClose: info.scheduledClose ?? null, nameWords: same ? (this.portalState.nameWords ?? null) : words };
     const mutes = info.mutes ?? {};
     for (const [id, m] of Object.entries(this.meta.mod)) if (m?.mutedUntil && !mutes[id]) m.mutedUntil = 0;
     for (const [id, until] of Object.entries(mutes)) this.meta.mod[id] = { ...this.meta.mod[id], mutedUntil: Number(until) };
@@ -444,6 +458,7 @@ export class WorldServer {
     const { username } = this.users.get(userId);
     city = String(city ?? '').trim() || username;
     if (!NAME_RE.test(city)) throw new UserError('El nombre de la ciudad debe tener entre 3 y 20 letras o números.');
+    this.#allowName(city, 'ciudad');
     if (this.#cityTaken(city)) throw new UserError('Ya hay una ciudad con ese nombre: elige otro.');
     this.#settle(userId, username, city);
     delete this.meta.abandoned[userId];
@@ -728,6 +743,7 @@ export class WorldServer {
     next = String(next ?? '').trim();
     if (!NAME_RE.test(next)) throw new UserError('El nombre debe tener entre 3 y 20 letras o números.');
     if (next === user.username) throw new UserError('Ya se llama así.');
+    this.#allowName(next);
     const other = this.byName.get(next.toLowerCase());
     if ((other != null && other !== id) || (nameKey(next) !== nameKey(user.username) && this.#userTaken(next)) || this.admins.has(next.toLowerCase())) {
       throw new UserError('Ese nombre ya está cogido.');
@@ -3248,21 +3264,29 @@ export class WorldServer {
   renameCity(userId, name) {
     name = String(name ?? '').trim();
     if (!NAME_RE.test(name)) throw new UserError('El nombre de la ciudad debe tener entre 3 y 20 letras o números.');
+    this.#allowName(name, 'ciudad');
     const game = this.games.get(userId);
     const wait = (game.state.renamedAt ?? 0) + 7 * 86_400_000 - Date.now();
     if (wait > 0) throw new UserError(`Solo puedes cambiar el nombre una vez por semana (faltan ${Math.ceil(wait / 86_400_000)} días).`);
     if (this.#cityTaken(name, userId)) throw new UserError('Ya hay una ciudad con ese nombre: elige otro.');
+    const old = this.#setCityName(userId, name);
+    game.state.renamedAt = Date.now();
+    this.announce(`🏰 ${game.name} rebautiza ${old} como ${name}`);
+  }
+
+  /** Le pone otro nombre a la ciudad de un jugador. Devuelve el de antes. */
+  #setCityName(userId, name) {
+    const game = this.games.get(userId);
     const isl = this.islands.get(game.state.home);
     const old = isl.name;
     isl.name = name;
     this.#islandsChanged();
-    game.state.renamedAt = Date.now();
     game.dirty = true;
     this.newIslands.push(isl); // se guarda de nuevo con su nombre
     this.mapCache = null;
     this.rankingCache = null;
-    this.announce(`🏰 ${game.name} rebautiza ${old} como ${name}`);
     this.pendingPush.add(userId);
+    return old;
   }
 
   /** Flotas de otros jugadores que vienen a atacar esta isla. */
@@ -3368,6 +3392,7 @@ export class WorldServer {
       reports: (this.meta.board?.threads ?? []).reduce((n, th) => n + th.posts.filter((p) => p.reports?.length).length, 0),
       unread: (this.meta.modInbox ?? []).filter((m) => !m.read).length,
       bots: [...this.games.keys()].filter((uid) => this.botSuspect(uid, wall)).length,
+      names: this.#flaggedNames().length,
       now: wall,
     };
   }
@@ -3591,6 +3616,116 @@ export class WorldServer {
     return out;
   }
 
+  // ── Nombres malsonantes (ver nameFilter.js) ────────────────────────────────
+  // Los prohibidos se rechazan; los dudosos pasan y salen en la consola, igual que los que ya existían.
+
+  /** Las palabras que han añadido los moderadores (en un universo, las que le cuenta el portal). */
+  #words() {
+    return (this.role === 'universe' ? this.portalState.nameWords : this.meta.nameWords) ?? undefined;
+  }
+
+  /** 'prohibido', 'dudoso' o null. Lo recuerda: la consola pregunta por todos cada poco. */
+  #nameLevel(name) {
+    const words = this.#words();
+    const memo = this.nameLevels;
+    if (memo.words !== words || memo.seen.size > 20_000) this.nameLevels = { words, seen: new Map() };
+    const { seen } = this.nameLevels;
+    if (!seen.has(name)) seen.set(name, checkName(name, words)?.level ?? null);
+    return seen.get(name);
+  }
+
+  /** Da error si el nombre está prohibido. `type`: 'jugador', 'ciudad', 'alianza' o 'etiqueta'. */
+  #allowName(name, type = 'jugador') {
+    if (this.#nameLevel(name) === 'prohibido') throw new UserError(NAME_REFUSED[type]);
+  }
+
+  /** Los nombres que no pasan el filtro o son dudosos, salvo los que un moderador ha dado por buenos. */
+  #flaggedNames() {
+    const out = [];
+    const look = (type, id, name, player) => {
+      const level = this.#nameLevel(name);
+      if (level && this.meta.nameOk?.[`${type}:${id}`] !== name) out.push({ type, id, name, level, player });
+    };
+    for (const u of this.users.values()) {
+      if (!this.isAdmin(u.id)) look('jugador', u.id, u.username, u.username);
+      const home = this.islands.get(this.games.get(u.id)?.state.home);
+      if (home) look('ciudad', u.id, home.name, u.username);
+    }
+    for (const a of Object.values(this.meta.alliances ?? {})) {
+      const founder = this.users.get(a.founder)?.username ?? '';
+      look('alianza', a.id, a.name, founder);
+      look('etiqueta', a.id, a.tag, founder);
+    }
+    return out.sort((a, b) => (b.level === 'prohibido') - (a.level === 'prohibido'));
+  }
+
+  adminNames(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    return this.#flaggedNames();
+  }
+
+  /**
+   * Resuelve un nombre de la lista: `keep` lo da por bueno (mientras no cambie) y `rename` lo cambia
+   * y avisa a su dueño. El de un jugador se cambia con renamePlayer (es de su cuenta, del portal).
+   */
+  adminNameOp(adminId, { op, type, id, next } = {}) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    id = Number(id);
+    const a = type === 'alianza' || type === 'etiqueta' ? this.meta.alliances[id] : null;
+    const uid = a ? a.founder : id;
+    const home = type === 'ciudad' ? this.islands.get(this.games.get(id)?.state.home) : null;
+    const name = { jugador: this.users.get(id)?.username, ciudad: home?.name, alianza: a?.name, etiqueta: a?.tag }[type];
+    if (name == null) throw new UserError('Ese nombre ya no existe.');
+    const player = this.users.get(uid)?.username ?? '';
+    if (op === 'keep') {
+      (this.meta.nameOk ??= {})[`${type}:${id}`] = name;
+      return { type, player, old: name, name };
+    }
+    if (op !== 'rename' || type === 'jugador') throw new UserError('No se puede hacer eso con este nombre.');
+    next = String(next ?? '').trim();
+    if (type === 'ciudad') {
+      if (!NAME_RE.test(next)) throw new UserError('El nombre de la ciudad debe tener entre 3 y 20 letras o números.');
+      this.#allowName(next, type);
+      if (this.#cityTaken(next, id)) throw new UserError('Ya hay una ciudad con ese nombre: elige otro.');
+      this.#setCityName(id, next);
+      this.#deliverMail(adminId, [id], player, '✏️ Tu ciudad ha cambiado de nombre', `Un moderador ha cambiado el nombre de tu ciudad: ahora se llama ${next}.`);
+    } else {
+      if (type === 'etiqueta') next = next.toUpperCase();
+      this.#checkAllianceName(type === 'alianza' ? next : null, type === 'etiqueta' ? next : null, id);
+      if (type === 'alianza') a.name = next;
+      else a.tag = next;
+      this.mapCache = null;
+      this.rankingCache = null;
+      for (const m of a.members) this.pendingPush.add(m);
+      const what = type === 'alianza' ? `el nombre de tu alianza: ahora se llama ${next}.` : `la etiqueta de tu alianza: ahora es ${next}.`;
+      if (this.games.has(uid)) this.#deliverMail(adminId, [uid], player, '✏️ Tu alianza ha cambiado de nombre', `Un moderador ha cambiado ${what}`);
+    }
+    return { type, player, old: name, name: next };
+  }
+
+  /** Las palabras de los moderadores, por listas: las que se prohíben, las que avisan y las que se permiten. */
+  nameWords(adminId) {
+    if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
+    const { prohibir = [], avisar = [], permitir = [] } = this.#words() ?? {};
+    return { prohibir, avisar, permitir };
+  }
+
+  /** Añade (o quita) una palabra a una de las listas; cada palabra está solo en una. */
+  setNameWord(adminId, key, text, on) {
+    const now = this.nameWords(adminId);
+    if (!Object.hasOwn(now, key)) throw new UserError('Esa lista no existe.');
+    const word = cleanWord(text);
+    if (!word) throw new UserError('La palabra debe tener entre 3 y 30 letras o números, sin espacios.');
+    const next = Object.fromEntries(Object.entries(now).map(([k, list]) => [k, list.filter((w) => w !== word)]));
+    if (on) {
+      if (next[key].length >= 300) throw new UserError('Esa lista está llena.');
+      next[key].push(word);
+      next[key].sort((a, b) => a.localeCompare(b));
+    }
+    this.meta.nameWords = next;
+    return word;
+  }
+
   /** El mapa de todo el servidor, sin la niebla de nadie. */
   adminMap(adminId) {
     if (!this.isAdmin(adminId)) throw new UserError('Solo para moderadores.');
@@ -3757,16 +3892,23 @@ export class WorldServer {
     };
   }
 
+  /** Comprueba el nombre y la etiqueta de una alianza (null: no se mira). `except`: la que se está cambiando. */
+  #checkAllianceName(name, tag, except = null) {
+    const others = Object.values(this.meta.alliances).filter((a) => a.id !== except);
+    if (name != null && !ALLIANCE_RE.test(name)) throw new UserError('El nombre de la alianza debe tener entre 3 y 30 caracteres.');
+    if (tag != null && !TAG_RE.test(tag)) throw new UserError('La etiqueta debe tener entre 2 y 5 letras o números.');
+    if (name != null) this.#allowName(name, 'alianza');
+    if (tag != null) this.#allowName(tag, 'etiqueta');
+    if (name != null && others.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw new UserError('Ya hay una alianza con ese nombre.');
+    if (tag != null && others.some((a) => a.tag === tag)) throw new UserError('Esa etiqueta ya está cogida.');
+  }
+
   createAlliance(userId, name, tag) {
     name = String(name ?? '').trim();
     tag = String(tag ?? '').trim().toUpperCase();
     if (this.allianceOf(userId)) throw new UserError('Ya estás en una alianza.');
     if ((this.games.get(userId)?.level('ayuntamiento') ?? 0) < 2) throw new UserError('Necesitas el ayuntamiento a nivel 2 para fundar una alianza.');
-    if (!ALLIANCE_RE.test(name)) throw new UserError('El nombre de la alianza debe tener entre 3 y 30 caracteres.');
-    if (!TAG_RE.test(tag)) throw new UserError('La etiqueta debe tener entre 2 y 5 letras o números.');
-    const all = Object.values(this.meta.alliances);
-    if (all.some((a) => a.name.toLowerCase() === name.toLowerCase())) throw new UserError('Ya hay una alianza con ese nombre.');
-    if (all.some((a) => a.tag === tag)) throw new UserError('Esa etiqueta ya está cogida.');
+    this.#checkAllianceName(name, tag);
     const id = (this.meta.allianceSeq = (this.meta.allianceSeq ?? 0) + 1);
     this.meta.alliances[id] = { id, name, tag, founder: userId, members: [userId], roles: {}, description: '', created: Date.now() };
     this.memberOf.set(userId, id);

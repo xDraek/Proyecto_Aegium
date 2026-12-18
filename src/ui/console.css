@@ -931,6 +931,7 @@ details.cs-card[open] > summary {
   background: var(--cs-info-soft);
   color: var(--cs-info);
 }
+.cs-item[data-kind='name'] .cs-item-ico,
 .cs-item[data-kind='bot'] .cs-item-ico {
   background: rgba(227, 154, 62, 0.12);
   color: var(--cs-warn);
@@ -2213,4 +2214,30 @@ details.cs-card[open] > summary {
   .cs-dhead {
     position: static;
   }
+}
+
+/* Filtro de nombres: las palabras de cada lista (al pulsarlas se quitan) */
+.cs-words {
+  padding: 10px 0 0;
+}
+.cs-wordlist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+#console .cs-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--cs-line-strong);
+  border-radius: 999px;
+  background: var(--cs-raised);
+  color: var(--cs-text);
+  font-size: 12px;
+}
+#console .cs-word:hover {
+  border-color: var(--cs-danger);
 }

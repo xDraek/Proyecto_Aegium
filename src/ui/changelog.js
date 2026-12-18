@@ -7,6 +7,22 @@ import { escapeHtml, resIcons } from './format.js';
 
 export const CHANGELOG = [
   {
+    id: '2026-12-18a',
+    date: '2026-12-18',
+    title: 'Nombres sin insultos',
+    items: [
+      '🛡️ Los nombres de <b>jugador, ciudad y alianza</b> (y las etiquetas) ya no pueden llevar insultos ni obscenidades: si eliges uno así, el juego te pedirá otro.',
+      '✏️ Los moderadores revisan los nombres dudosos y pueden cambiarlos. Si cambian el tuyo, te llegará una <b>carta</b> avisándote.',
+    ],
+    en: {
+      title: 'No more offensive names',
+      items: [
+        '🛡️ <b>Player, city and alliance</b> names (and tags) can no longer contain insults or obscenities: if you choose one like that, the game will ask you for another.',
+        '✏️ The moderators review doubtful names and can change them. If they change yours, you will get a <b>letter</b> letting you know.',
+      ],
+    },
+  },
+  {
     id: '2026-12-11a',
     date: '2026-12-11',
     title: 'La reapertura: universos y muchas novedades',

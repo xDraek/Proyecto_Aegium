@@ -51,6 +51,7 @@ const CHAT_FILTERS = [
 const MOD_TABS = [
   ['denuncias', 'flag', 'Denuncias', 'reports'],
   ['buzon', 'inbox', 'Buzón', 'unread'],
+  ['nombres', 'edit', 'Nombres', 'names'],
   ['bots', 'bot', 'Posibles bots', 'bots'],
   ['registro', 'clock', 'Registro', null],
 ];
@@ -63,8 +64,17 @@ const TABS = [
   ['moderacion', 'Moderación', false],
 ];
 const TILE_ICONS = { denuncias: 'flag', buzon: 'inbox', bots: 'bot', altas: 'users', online: 'eye' };
-const KIND_ICONS = { report: 'flag', mail: 'inbox', bot: 'bot' };
+const KIND_ICONS = { report: 'flag', mail: 'inbox', name: 'edit', bot: 'bot' };
 const KIND_NAMES = { report: 'Denuncia en el foro', mail: 'Buzón', bot: 'Posible bot' };
+const KIND_TABS = { report: 'denuncias', mail: 'buzon', name: 'nombres', bot: 'bots' };
+// De qué es cada nombre que no pasa el filtro
+const NAME_TYPES = { jugador: 'Nombre de jugador', ciudad: 'Nombre de ciudad', alianza: 'Nombre de alianza', etiqueta: 'Etiqueta de alianza' };
+// Las listas de palabras del filtro: [id, nombre, qué hace]
+const WORD_LISTS = [
+  ['prohibir', 'Prohibidas', 'El nombre se rechaza'],
+  ['avisar', 'Dudosas', 'Pasa, pero sale en Pendiente'],
+  ['permitir', 'Permitidas', 'Aunque el filtro no las quiera'],
+];
 
 const when = (t) => (t ? new Date(t).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const ago = (t) => (t ? fmtAgo(t) : '—');
@@ -107,6 +117,7 @@ class AdminConsole {
     this.info = null;
     this.pendingDrawer = null;
     this.inboxSeq = 0;
+    this.words = null;
   }
 
   mount() {
@@ -242,7 +253,7 @@ class AdminConsole {
       info.scheduledClose ? chip(`Cierre ${when(info.scheduledClose)}`, 'warn', 'clock') : '',
     ];
     this.root.querySelector('[data-status]').innerHTML = chips.join('');
-    const pending = (info.reports ?? 0) + (info.unread ?? 0) + (info.bots ?? 0);
+    const pending = (info.reports ?? 0) + (info.unread ?? 0) + (info.names ?? 0) + (info.bots ?? 0);
     for (const b of this.root.querySelectorAll('[data-badge="moderacion"]')) {
       b.hidden = !pending;
       b.textContent = pending > 99 ? '99+' : String(pending);
@@ -357,30 +368,30 @@ class AdminConsole {
     box.innerHTML = last.length ? last.map((m) => this.#msgHtml(m, false)).join('') : '<p class="muted small">Aún no hay mensajes.</p>';
   }
 
-  /** La bandeja de pendientes: denuncias, buzón sin leer y posibles bots, juntos y resolubles aquí. */
+  /** La bandeja de pendientes: denuncias, buzón sin leer, nombres y posibles bots, juntos y resolubles aquí. */
   async #loadInbox() {
     const box = this.body.querySelector('[data-inbox-list]');
     if (!box) return;
     const seq = ++this.inboxSeq;
     const get = (path) => api('GET', path).catch(() => null);
-    const [reports, inbox, bots] = await Promise.all([get('/api/admin/reports'), get('/api/admin/inbox'), get('/api/admin/bots')]);
+    const [reports, inbox, names, bots] = await Promise.all(['reports', 'inbox', 'names', 'bots'].map((p) => get(`/api/admin/${p}`)));
     const now = this.body.querySelector('[data-inbox-list]');
     if (!now || this.section !== 'resumen' || seq !== this.inboxSeq) return;
-    if (!reports && !inbox && !bots) {
+    if (!reports && !inbox && !names && !bots) {
       now.innerHTML = '<div class="cs-allclear">No se ha podido cargar. Se volverá a intentar en un momento.</div>';
       return;
     }
-    const items = pendingItems({ reports: reports?.reports, mail: inbox?.mail, bots: bots?.bots });
+    const items = pendingItems({ reports: reports?.reports, mail: inbox?.mail, names: names?.names, bots: bots?.bots });
     const n = this.body.querySelector('[data-inbox-n]');
     if (n) n.textContent = items.length ? `${items.length} ${items.length === 1 ? 'cosa' : 'cosas'}` : '';
     const shown = items.slice(0, 8);
     now.innerHTML = items.length
       ? shown.map((it) => this.#itemHtml(it)).join('') +
-        (items.length > shown.length ? `<div class="cs-allclear"><button class="cs-link" data-goto="moderacion:${{ report: 'denuncias', mail: 'buzon', bot: 'bots' }[items[shown.length].kind]}">Ver las ${items.length - shown.length} restantes en Moderación</button></div>` : '')
-      : `<div class="cs-allclear"><span class="cs-item-ico">${icon('check', 18)}</span><span><b>Nada pendiente.</b><br /><span class="small">Sin denuncias, correos sin leer ni posibles bots.</span></span></div>`;
+        (items.length > shown.length ? `<div class="cs-allclear"><button class="cs-link" data-goto="moderacion:${KIND_TABS[items[shown.length].kind]}">Ver las ${items.length - shown.length} restantes en Moderación</button></div>` : '')
+      : `<div class="cs-allclear"><span class="cs-item-ico">${icon('check', 18)}</span><span><b>Nada pendiente.</b><br /><span class="small">Sin denuncias, correos sin leer, nombres dudosos ni posibles bots.</span></span></div>`;
   }
 
-  /** Una fila de la bandeja (y de las listas de Moderación): denuncia, correo o posible bot. */
+  /** Una fila de la bandeja (y de las listas de Moderación): denuncia, correo, nombre o posible bot. */
   #itemHtml(it) {
     const who = (name) => `<button class="cs-who-btn" data-player-open="${escapeHtml(name ?? '')}">${escapeHtml(name ?? '')}</button>`;
     const ficha = (name) => btn('Ficha', `data-player-open="${escapeHtml(name ?? '')}"`, { kind: 'ghost', ic: 'users' });
@@ -396,6 +407,12 @@ class AdminConsole {
       head = `${who(it.from)} <span class="muted">· ${escapeHtml(it.subject)}</span>`;
       text = escapeHtml(it.text);
       actions = `${btn('Contestar', `data-reply="${escapeHtml(it.from)}" data-subject="${escapeHtml(it.subject)}"`, { kind: 'primary', ic: 'reply' })}${it.read ? '' : btn('Marcar leído', `data-inbox="read" data-id="${it.id}"`, { ic: 'check' })}${btn('', `data-inbox="delete" data-id="${it.id}" title="Borrar" aria-label="Borrar"`, { kind: 'ghost', ic: 'trash', only: true })}${ficha(it.from)}`;
+    } else if (it.kind === 'name') {
+      const bad = it.level === 'prohibido';
+      const ref = `data-type="${it.type}" data-id="${it.id}" data-old="${escapeHtml(it.name)}"`;
+      head = `<b class="notranslate">${escapeHtml(it.name)}</b> ${chip(bad ? 'Prohibido' : 'Dudoso', bad ? 'bad' : 'warn')}`;
+      text = it.type === 'jugador' ? '' : `${it.type === 'ciudad' ? 'La ciudad es de' : 'La alianza la fundó'} ${who(it.player)}`;
+      actions = `${btn('Cambiar nombre', `data-name-op="rename" ${ref}`, { kind: 'danger-soft', ic: 'edit' })}${btn('Dejarlo', `data-name-op="keep" ${ref}`, { ic: 'check' })}${ficha(it.player)}`;
     } else {
       head = who(it.name);
       text = escapeHtml((it.why ?? []).join(' · '));
@@ -403,7 +420,7 @@ class AdminConsole {
     }
     return `<div class="cs-item${it.kind === 'mail' && it.read ? ' read' : ''}" data-kind="${it.kind}">
       <span class="cs-item-ico">${icon(KIND_ICONS[it.kind], 17)}</span>
-      <div class="cs-item-main"><div class="cs-item-head"><span class="cs-item-kind">${KIND_NAMES[it.kind]}</span>${head}</div><p class="cs-item-text">${text}</p><div class="cs-actions">${actions}</div></div>
+      <div class="cs-item-main"><div class="cs-item-head"><span class="cs-item-kind">${it.kind === 'name' ? NAME_TYPES[it.type] : KIND_NAMES[it.kind]}</span>${head}</div>${text ? `<p class="cs-item-text">${text}</p>` : ''}<div class="cs-actions">${actions}</div></div>
       <span class="cs-item-when">${it.t ? ago(it.t) : ''}</span>
     </div>`;
   }
@@ -924,6 +941,12 @@ class AdminConsole {
         ? res.bugs.map((b) => `<details class="cs-card"><summary><b>#${b.id}</b> ${escapeHtml(b.user)} · ${escapeHtml(b.text.slice(0, 80))} <span class="muted small">${when(b.t)}</span></summary><div class="cs-card-b"><p class="cs-pre">${escapeHtml(b.text)}</p><p class="muted small cs-pre">${escapeHtml(Object.entries(b.context ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n'))}</p></div></details>`).join('')
         : '<p class="muted">Nadie ha avisado de ningún fallo.</p>';
       html = `${mail}<h3 class="cs-h3">${icon('alert', 16)}Fallos que han avisado los jugadores</h3><div class="cs-stackc">${bugs}</div>`;
+    } else if (tab === 'nombres') {
+      const res = await this.#call('GET', '/api/admin/names');
+      if (!res) return;
+      html = res.names.length
+        ? `<p class="muted small" style="margin:0 0 12px">Los que el filtro no deja poner (de antes de que existiera) y los dudosos. «Dejarlo» vale mientras no cambie. Las palabras se ajustan en Servidor.</p>${list(res.names.map((n) => ({ ...n, kind: 'name' })))}`
+        : empty('check', 'Ningún nombre que revisar', 'Los nombres malsonantes se rechazan solos; los dudosos saldrán aquí.');
     } else if (tab === 'bots') {
       const res = await this.#call('GET', '/api/admin/bots');
       if (!res) return;
@@ -982,10 +1005,19 @@ class AdminConsole {
           <datalist id="cs-names">${this.players.map((p) => `<option value="${escapeHtml(p.name)}">`).join('')}</datalist>
           <div class="cs-actions">${btn('Despertar al Kraken', 'data-event="kraken"', { ic: 'alert' })}${btn('Terminar la competición semanal', 'data-event="competicion"', { ic: 'flag' })}</div>`,
         )}
+        ${card(
+          'Filtro de nombres',
+          'edit',
+          `<p class="muted small" style="margin:0 0 10px">Ya rechaza los insultos y obscenidades más comunes en español e inglés, en nombres de jugador, ciudad y alianza. Aquí añades las tuyas; con asteriscos (*palabra*) vale también dentro de otra.</p>
+          ${inline('word', 'Añadir', `<input name="word" required minlength="3" maxlength="32" placeholder="Palabra" aria-label="Palabra" autocomplete="off" /><select name="list" aria-label="Lista">${WORD_LISTS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select><button class="cs-b sm">Añadir</button>`)}
+          <div data-words><p class="muted small">Cargando…</p></div>`,
+        )}
         ${card('Abandonos', 'door', `<p class="muted small" style="margin:0 0 10px">Las ciudades que antes pasarán a ser macedonias si sus dueños no vuelven, con el día y la hora.</p>${btn('Ver la lista', 'data-action="abandons"', { ic: 'eye' })}`)}
       </div>
       <details class="cs-card cs-wide" style="grid-column:1/-1"><summary class="cs-h3" style="margin:0">${icon('chat', 16)}Comandos del chat</summary><div class="cs-card-b">${adminCommandRows().map(([c, t]) => `<div class="cs-cmd"><span>${c}</span><span>${t}</span></div>`).join('')}</div></details>
     </div>`;
+    // (al repintar, las que ya se conocen; al entrar, se piden)
+    this.#loadWords(force ? null : this.words);
   }
 
   #renderStats() {
@@ -1007,6 +1039,47 @@ class AdminConsole {
     const res = await this.#call('POST', '/api/admin/event', { kind, arg });
     if (res?.text) this.toast(res.text, 'success');
     return res;
+  }
+
+  /** Un nombre de la lista del filtro: se cambia (el del jugador, en su cuenta) o se da por bueno. */
+  async #nameOp({ nameOp: op, type, id, old }) {
+    let next = null;
+    if (op === 'rename') {
+      const what = { jugador: `Nuevo nombre para ${old} (entrará con él, o con su correo, y su misma contraseña):`, ciudad: `Nuevo nombre para la ciudad ${old}:`, alianza: `Nuevo nombre para la alianza ${old}:`, etiqueta: `Nueva etiqueta en lugar de ${old}:` }[type];
+      next = (await askPrompt(what, { title: 'Cambiar nombre', icon: '✏️', value: old, ok: 'Cambiar' }))?.trim();
+      if (!next || next === old) return;
+    }
+    const res =
+      op === 'rename' && type === 'jugador'
+        ? await this.#call('POST', '/api/admin/rename', { name: old, next })
+        : await this.#call('POST', '/api/admin/names', { op, type, id: Number(id), next });
+    if (res) this.toast(op === 'keep' ? `✓ ${old} se queda como está` : `✏️ ${old} ahora es ${res.name}`, 'success');
+    if (res && op === 'rename') {
+      // (el nombre de una cuenta lo cambia el portal: el universo tarda un momento en enterarse)
+      if (type === 'jugador') await new Promise((r) => setTimeout(r, 700));
+      this.#loadPlayers();
+    }
+    return this.#afterResolve();
+  }
+
+  /** La tarjeta del filtro de nombres: las palabras de los moderadores, por listas. */
+  async #loadWords(words = null) {
+    words ??= await this.#call('GET', '/api/admin/words');
+    const box = this.body.querySelector('[data-words]');
+    if (!box || !words) return;
+    this.words = words;
+    box.innerHTML = WORD_LISTS.map(([id, name, what]) => {
+      const tags = words[id].map((w) => `<button type="button" class="cs-word notranslate" data-word="${escapeHtml(w)}" data-list="${id}" title="Quitar" aria-label="Quitar ${escapeHtml(w)}">${escapeHtml(w)}${icon('close', 12)}</button>`).join('');
+      return `<div class="cs-words"><div><b>${name}</b> <span class="muted small">${what}</span></div><div class="cs-wordlist">${tags || '<span class="muted small">Ninguna añadida</span>'}</div></div>`;
+    }).join('');
+  }
+
+  async #setWord(list, word, on) {
+    const res = await this.#call('POST', '/api/admin/words', { list, word, on });
+    if (!res) return false;
+    this.toast(on ? '✓ Palabra añadida' : '✓ Palabra quitada', 'success');
+    this.#loadWords(res);
+    return true;
   }
 
   /** Tras resolver algo de la bandeja o de Moderación: se vuelve a pedir lo que se ve. */
@@ -1108,6 +1181,10 @@ class AdminConsole {
       // (también si falló: puede que otro moderador ya la resolviera)
       return this.#afterResolve();
     }
+    const nm = t.closest('[data-name-op]');
+    if (nm) return this.#nameOp(nm.dataset);
+    const wd = t.closest('[data-word]');
+    if (wd) return this.#setWord(wd.dataset.list, wd.dataset.word, false);
     const ib = t.closest('button[data-inbox]');
     if (ib) {
       if (ib.dataset.inbox === 'delete' && !(await askConfirm('¿Borrar este mensaje del buzón?', { title: 'Borrar', icon: '🗑️', ok: 'Borrar', danger: true }))) return;
@@ -1239,6 +1316,10 @@ class AdminConsole {
       case 'feat': {
         const res = await this.#call('POST', '/api/admin/feat', { site: [data.theme, data.site].filter(Boolean).join(' ') || undefined, omenMinutes: Number(data.minutes) || undefined });
         if (res) this.toast(`🌋 Gesta en ${res.name}: ${res.players} ${res.players === 1 ? 'imperio convocado' : 'imperios convocados'}`, 'success');
+        return;
+      }
+      case 'word': {
+        if (await this.#setWord(data.list, data.word, true)) form.reset();
         return;
       }
       case 'horde':

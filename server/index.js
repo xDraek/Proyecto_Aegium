@@ -333,6 +333,8 @@ async function handleAdmin(req, res, route, url, uid) {
   if (route === 'GET /api/admin/inbox') return send(res, 200, world.adminInbox(uid));
   if (route === 'GET /api/admin/reports') return send(res, 200, { reports: world.adminReports(uid) });
   if (route === 'GET /api/admin/bots') return send(res, 200, { bots: world.adminBots(uid) });
+  if (route === 'GET /api/admin/names') return send(res, 200, { names: world.adminNames(uid) });
+  if (route === 'GET /api/admin/words') return send(res, 200, world.nameWords(uid));
   if (route === 'GET /api/admin/map') return send(res, 200, world.adminMap(uid));
   // Las herramientas de la consola (y cada una, al registro de moderación)
   if (req.method === 'POST' && ['give', 'kick', 'note', 'message', 'inbox', 'report'].includes(url.pathname.slice('/api/admin/'.length))) {
@@ -387,6 +389,14 @@ async function handleAdmin(req, res, route, url, uid) {
       const out = await world.renamePlayer(uid, body.name, body.next);
       log('Cambiar nombre', body.name, `→ ${body.next}`);
       return send(res, 200, out);
+    } else if (sub === 'names') {
+      const out = world.adminNameOp(uid, { op: String(body.op ?? ''), type: String(body.type ?? ''), id: int(body.id), next: body.next });
+      log(body.op === 'keep' ? `Nombre dado por bueno (${out.type})` : `Cambiar nombre (${out.type})`, out.player, body.op === 'keep' ? out.old : `${out.old} → ${out.name}`);
+      return send(res, 200, out);
+    } else if (sub === 'words') {
+      const word = world.setNameWord(uid, String(body.list ?? ''), body.word, body.on === true);
+      log(body.on === true ? 'Filtro de nombres: añadir' : 'Filtro de nombres: quitar', '', `${word} (${body.list})`);
+      return send(res, 200, world.nameWords(uid));
     } else if (sub === 'founder') return send(res, 200, world.setFounderUntil(uid, Number(body.until)));
     else if (sub === 'maintenance') {
       const out = world.setMaintenance(uid, body.on === true, body.text);

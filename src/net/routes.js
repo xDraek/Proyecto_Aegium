@@ -8,7 +8,7 @@ const PORTAL_ROUTES = [
   /^\/api\/board(\/.*)?$/,
   /^\/api\/password$/,
   /^\/api\/email$/,
-  /^\/api\/admin\/(ban|unban|rename|reset|kick|mute|maintenance|founder|mail-all|reports|report|portal-log)$/,
+  /^\/api\/admin\/(ban|unban|rename|reset|kick|mute|maintenance|founder|mail-all|reports|report|portal-log|words)$/,
 ];
 
 export function isPortalRoute(path) {
